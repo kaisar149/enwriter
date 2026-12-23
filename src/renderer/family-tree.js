@@ -421,6 +421,37 @@
     note.hidden = false;
   }
 
+  // A short sample of a line, drawn the same way as on the tree.
+  const dashOf = (t) => (S.LINE_STYLES.find((s) => s.id === (t.line || '')) || S.LINE_STYLES[0]).dash;
+  function lineSample(color, dash) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('class', 'rel-sample');
+    svg.setAttribute('viewBox', '0 0 44 8');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.style.setProperty('--rc', color);
+    const l = document.createElementNS(NS, 'line');
+    for (const [k, v] of [['x1', 2], ['y1', 4], ['x2', 42], ['y2', 4]]) l.setAttribute(k, v);
+    l.style.strokeDasharray = dash;
+    svg.append(l);
+    return svg;
+  }
+  function styleMenu(t, anchor) {
+    const r = anchor.getBoundingClientRect();
+    emw.menu(r.left, r.bottom + 4, S.LINE_STYLES.map((s) => {
+      const label = el('span', 'rel-choice');
+      label.append(lineSample(relColor(t), s.dash), el('span', '', s.name));
+      return {
+        label, checked: (t.line || '') === s.id,
+        run: () => {
+          S.updateRelationType(t.id, { line: s.id });
+          renderRel();
+          body.querySelector(`[data-id="${CSS.escape(t.id)}"] .rel-style`)?.focus();
+        }
+      };
+    }));
+  }
+
   function typeRow(t) {
     const row = el('div', 'rel-row');
     row.dataset.id = t.id;
@@ -433,13 +464,14 @@
     ci.setAttribute('aria-label', `Colour for ${t.name}`);
     ci.addEventListener('input', () => {
       S.updateRelationType(t.id, { color: ci.value });
-      line.style.setProperty('--rc', relColor(S.relType(t.id)));
+      line.firstChild.style.setProperty('--rc', relColor(S.relType(t.id)));
       if (resetBtn) resetBtn.hidden = false;   // not a redraw: that would close the picker the writer is dragging in
     });
     swatch.append(ci);
-    const line = el('i', 'rel-line');
-    line.setAttribute('aria-hidden', 'true');
-    line.style.setProperty('--rc', relColor(t));
+    const line = btn('rel-style', `Line style for ${t.name}`);
+    line.setAttribute('aria-haspopup', 'menu');
+    line.append(lineSample(relColor(t), dashOf(t)));
+    line.addEventListener('click', () => styleMenu(S.relType(t.id), line));
     row.append(swatch, line);
 
     if (t.builtin) {
@@ -558,7 +590,7 @@
       dlg = el('dialog', 'rel-dialog');
       dlg.setAttribute('aria-label', 'Relationship types');
       const h = el('h2', 'rel-title', 'Relationships');
-      const intro = el('p', 'hint', 'The kinds of link a family tree can draw between two characters. Built-in types can be recoloured but not renamed or deleted.');
+      const intro = el('p', 'hint', 'The kinds of link a family tree can draw between two characters. Click a line to change its style. Built-in types can be restyled and recoloured but not renamed or deleted.');
       body = el('div', 'rel-body');
       note = el('div', 'rel-note');
       note.setAttribute('role', 'status');
@@ -615,7 +647,7 @@
   emw.openEntity = (kind, id) => { if (kind === 'characters' && on) close(); openEntity(kind, id); };
 
   emw.familyTree = {
-    open, close, active: () => on, selected: () => sel, relColor, openRelationships,
+    open, close, active: () => on, selected: () => sel, relColor, lineSample, dashOf, openRelationships,
     canvas: canvasEl,                       // part 7j draws here (give the child the class ft-canvas-live)
     onSelect: (cb) => selectListeners.push(cb)
   };

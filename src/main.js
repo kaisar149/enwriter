@@ -65,6 +65,14 @@ function registerIpc() {
     } catch { return { ok: false, error: 'The file could not be saved.' }; }
   });
 
+  // Distraction-free mode: full screen, and back to how the window was.
+  ipcMain.handle('window:focus-mode', (e, on) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (!win || typeof on !== 'boolean') return false;
+    setFocusWindow(win, on);
+    return true;
+  });
+
   // spell:replace swaps the misspelled word of the last right-click for a suggestion. The renderer
   // only sends the replacement text, never a range, and only right after a context menu was shown.
   ipcMain.handle('spell:replace', (e, text) => {
@@ -75,6 +83,28 @@ function registerIpc() {
     c.sender.replaceMisspelling(text);
     return true;
   });
+}
+
+// ---- distraction-free mode (0.8.5) --------------------------------------------------------------
+const focusState = new WeakMap();   // window -> { wanted, wasFull, wasMax }
+function setFocusWindow(win, on) {
+  let s = focusState.get(win);
+  if (!s) {
+    s = { wanted: false, wasFull: false, wasMax: false };
+    focusState.set(win, s);
+    // Left full screen some other way (a window button or a system key): the page follows.
+    win.on('leave-full-screen', () => {
+      if (s.wanted) { s.wanted = false; win.webContents.send('window:focus-mode-left'); }
+      if (s.wasMax && !s.wanted && !win.isMaximized()) win.maximize();
+    });
+  }
+  if (on === s.wanted) return;
+  s.wanted = on;
+  if (on) {
+    s.wasFull = win.isFullScreen();
+    s.wasMax = win.isMaximized();
+    if (!s.wasFull) win.setFullScreen(true);
+  } else if (!s.wasFull) win.setFullScreen(false);
 }
 
 // ---- spell check language and custom dictionary (part 7c) ---------------------------------------

@@ -18,7 +18,7 @@
   const PUNCT = ",./;'[]\\=`-";
   const PUNCT_CODES = { Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']',
     Backslash: '\\', Equal: '=', Backquote: '`', Minus: '-' };
-  const KEY_RE = /^(Ctrl\+)?(Alt\+)?(Shift\+)?(?:[A-Z0-9]|[,./;'[\]\\=`-]|Enter|Tab|Space|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Arrow(?:Up|Down|Left|Right)|Escape|F(?:[1-9]|1[0-2]))$/;
+  const KEY_RE = /^(Ctrl\+)?(MacCtrl\+)?(Alt\+)?(Shift\+)?(?:[A-Z0-9]|[,./;'[\]\\=`-]|Enter|Tab|Space|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Arrow(?:Up|Down|Left|Right)|Escape|F(?:[1-9]|1[0-2]))$/;
   const MODIFIER_KEYS = ['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'OS', 'Dead', 'Process'];
   const isFn = (k) => /^F([1-9]|1[0-2])$/.test(k);
 
@@ -28,17 +28,18 @@
     const parts = str.split('+').map((s) => s.trim());
     if (parts.some((p) => !p)) return null;
     const key = parts.pop();
-    let ctrl = false, alt = false, shift = false;
+    let ctrl = false, macCtrl = false, alt = false, shift = false;
     for (const m of parts) {
       const n = m.toLowerCase();
       if (n === 'ctrl' || n === 'control' || n === 'cmd' || n === 'command' || n === 'meta') ctrl = true;   // Cmd counts as Ctrl
       else if (n === 'alt' || n === 'option') alt = true;
+      else if (n === 'macctrl') macCtrl = true;   // the Control key together with Cmd, on macOS
       else if (n === 'shift') shift = true;
       else return null;
     }
     let k = key.length === 1 ? key.toUpperCase() : (NAMED.find((x) => x.toLowerCase() === key.toLowerCase()) || key.toUpperCase());
     if (k === ' ') k = 'Space';
-    const out = (ctrl ? 'Ctrl+' : '') + (alt ? 'Alt+' : '') + (shift ? 'Shift+' : '') + k;
+    const out = (ctrl ? 'Ctrl+' : '') + (macCtrl ? 'MacCtrl+' : '') + (alt ? 'Alt+' : '') + (shift ? 'Shift+' : '') + k;
     return out.length <= 40 && KEY_RE.test(out) ? out : null;
   }
 
@@ -60,13 +61,13 @@
     } else if (NAMED.includes(e.key) || isFn(e.key)) k = e.key;
     if (!k) return null;
     const ctrl = e.ctrlKey || (isMac && e.metaKey);
-    return (ctrl ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + k;
+    return (ctrl ? 'Ctrl+' : '') + (isMac && e.metaKey && e.ctrlKey ? 'MacCtrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + k;
   }
 
   const splitCombo = (c) => c.split('+');
   // Menus keep the existing look: "Ctrl+Shift+D", or with the Mac symbols for Ctrl and Alt.
-  const menuLabel = (c) => (isMac ? c.replace('Ctrl', '⌘').replace('Alt', '⌥') : c);
-  const capLabel = (part) => (isMac ? ({ Ctrl: '⌘', Alt: '⌥', Shift: '⇧' }[part] || part) : part);
+  const menuLabel = (c) => (isMac ? c.replace('MacCtrl', '⌃').replace('Ctrl', '⌘').replace('Alt', '⌥') : c);
+  const capLabel = (part) => (isMac ? ({ Ctrl: '⌘', MacCtrl: '⌃', Alt: '⌥', Shift: '⇧' }[part] || part) : part);
   const spoken = (c) => splitCombo(c).join(' plus ');
 
   // ---- reserved keys ------------------------------------------------------------------------------
@@ -84,7 +85,6 @@
     const shown = menuLabel(c);
     if (key === 'Escape' && !ctrl && !alt) return 'Escape closes menus and dialogs, so it cannot be a shortcut.';
     if (c === 'Alt+F4') return 'Alt+F4 closes the window, so it cannot be a shortcut.';
-    if (key === 'F11') return 'F11 switches full screen, so it cannot be a shortcut.';
     if (NATIVE.has(c)) return `${shown} is used for editing text, so it cannot be a shortcut.`;
     if (/^(Arrow|Home$|End$)/.test(key)) return 'Arrow keys, Home and End move around in text, so they cannot be shortcuts.';
     if (ctrl && (key === 'Backspace' || key === 'Delete')) return `${shown} deletes words in text, so it cannot be a shortcut.`;
@@ -192,12 +192,21 @@
   let capturing = null;
   document.addEventListener('keydown', (e) => {
     if (capturing) { capturing(e); return; }   // the editor is waiting for the next combination
+    const writing = !!(emw.focusMode && emw.focusMode.on);
+    // Escape leaves distraction-free mode, unless a right-click menu is open for it to close.
+    if (writing && e.key === 'Escape' && !e.isComposing && !document.querySelector('.ctx')) {
+      e.preventDefault();
+      e.stopPropagation();
+      emw.focusMode.leave();
+      return;
+    }
     const combo = fromEvent(e);
     if (!combo) return;
     const list = index().get(combo);
     if (!list) return;
     if (NATIVE.has(combo) && emw.isTextField(e.target)) return;   // never take editing keys from a text box
     for (const a of list) {
+      if (writing && !emw.focusMode.allows(a.id)) { e.preventDefault(); continue; }
       try { if (a.when && !a.when(e, combo)) continue; } catch { continue; }
       e.preventDefault();
       try { a.run(e); } catch (err) { console.error('Shortcut failed:', a.id, err); }

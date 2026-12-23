@@ -42,7 +42,12 @@
   const toastEl = $('#toast');
   let toastTimer = 0;
   // `action` is one button; `actions` is a list (a toast can offer Undo and a second step).
-  emw.toast = (message, { action, actions, ms = 5000 } = {}) => {
+  let held = null;   // the latest toast raised during distraction-free mode, shown on leaving
+  emw.hideToast = () => { toastEl.hidden = true; };
+  emw.releaseToast = () => { if (held) { const [m, o] = held; held = null; emw.toast(m, o); } };
+  emw.toast = (message, options = {}) => {
+    if (emw.focusMode && emw.focusMode.on) { held = [message, options]; return; }
+    const { action, actions, ms = 5000 } = options;
     const text = document.createElement('span');
     text.textContent = message;
     toastEl.replaceChildren(text);
@@ -106,7 +111,8 @@
       b.addEventListener('click', () => { closeCtx(); it.run(); });
       ctx.append(b);
     }
-    document.body.append(ctx);
+    // A menu opened from a dialog must sit inside it, or the dialog covers it.
+    ([...document.querySelectorAll('dialog[open]')].pop() || document.body).append(ctx);
     const r = ctx.getBoundingClientRect();
     ctx.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 8)) + 'px';
     ctx.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 8)) + 'px';
@@ -202,7 +208,9 @@
       null,
       ['Pin chapters panel', 'Alt+1', 'toggleHierarchy'],
       ['Show ribbon', 'Alt+2', 'toggleRibbon'],
-      ['Pin inspector', 'Alt+3', 'toggleInspector']
+      ['Pin inspector', 'Alt+3', 'toggleInspector'],
+      null,
+      ['Distraction-free mode', 'F11', 'focusMode']
     ]],
     ['Help', [
       ['Keyboard shortcuts…', 'Ctrl+/', 'openShortcuts']
@@ -272,7 +280,8 @@
     }
   });
   document.addEventListener('mousedown', (e) => { if (!e.target.closest('.menu')) closeMenus(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeMenus(); closeCtx(); } });
+  // Escape closes an open menu only, not the dialog underneath it.
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (ctx) e.preventDefault(); closeMenus(); closeCtx(); } });
   window.addEventListener('blur', closeMenus);
 
   // ---- Panels: auto-hide by default, pin to keep them open ------------------------

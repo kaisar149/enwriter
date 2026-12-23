@@ -620,7 +620,15 @@ select.lf-add { width: 100%; height: 28px; padding: 0 6px; color: var(--muted); 
 .mini-area h3 { font: 600 1.1em/1.25 var(--serif); margin: .9em 0 .4em; color: var(--ink-heading); }
 .mini-area blockquote { margin: 0 0 .8em 1em; padding-left: 12px; border-left: 3px solid var(--border-strong); color: var(--ink-soft); }
 .mini-area ul, .mini-area ol { margin: 0 0 .8em; padding-left: 1.6em; }
-.mini-area img { max-width: 100%; border-radius: 6px; }
+.mini-area img, .dl-body img { max-width: 100%; border-radius: 6px; }
+html.hide-pictures :is(.mini-area, .dl-body) img { width: auto; height: auto; max-width: 100%; vertical-align: middle; border-radius: 6px; cursor: pointer; }
+.mini-bar [data-cmd="pictures"], .mini-bar [data-cmd="hidepics"] { width: auto; padding: 0 8px; font-size: 12px; }
+dialog.pic-dialog { width: max-content; max-width: 92vw; max-height: 92vh; padding: 0; border: 1px solid var(--border-menu); border-radius: 10px; background: var(--bg); color: var(--ink); }
+.pic-box { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
+.pic-big { display: block; max-width: calc(92vw - 30px); max-height: calc(92vh - 100px); min-width: 240px; object-fit: contain; }
+.pic-row { display: flex; gap: 8px; }
+.pic-row input { flex: 1; min-width: 0; margin: 0; }
+.pic-row button { padding: 6px 14px; }
 .mini-area a { color: var(--accent-text); text-decoration: underline; }
 
 /* ======================= v0.5: chapter overview ======================= */
@@ -1020,7 +1028,12 @@ dialog.rel-dialog[open] { display: flex; flex-direction: column; }
 .rel-row { display: grid; grid-template-columns: 34px 44px minmax(110px, 1fr) minmax(150px, 1.5fr) 110px 120px; gap: 10px; align-items: center; padding: 6px 8px; background: var(--surface-card-inset); border: 1px solid var(--border-soft); border-radius: 6px; }
 .rel-headrow { background: none; border: 0; padding-top: 0; padding-bottom: 0; }
 .rel-colour input { width: 30px; height: 26px; padding: 0; border: 1px solid var(--border); background: none; cursor: pointer; }
-.rel-line { display: block; height: 0; border-top: 3px solid var(--rc); border-radius: 2px; }
+/* Line samples: the relationships window, its style menu and the tree's legend. */
+.rel-sample { flex: none; display: block; width: 44px; height: 8px; }
+.rel-sample line { stroke: var(--rc); stroke-width: 3; stroke-linecap: round; }
+.rel-style { display: grid; place-items: center; height: 26px; padding: 0; border-radius: 4px; cursor: pointer; }
+.rel-style:hover { background: var(--hover); }
+.rel-choice { display: flex; align-items: center; gap: 10px; }
 .rel-name { font: 15px var(--serif); }
 .rel-inv, .rel-dir { color: var(--muted); font-size: 12.5px; }
 .rel-row input:not([type=color]), .rel-row select { width: 100%; height: 28px; padding: 0 8px; }
@@ -1106,7 +1119,7 @@ dialog.rel-dialog[open] { display: flex; flex-direction: column; }
 .ftc-leg-row:hover { background: var(--hover); }
 .ftc-leg-row[aria-pressed="true"] { background: var(--surface-row-current); box-shadow: inset 0 0 0 1px var(--accent-edge); }
 .ftc-leg-row.unused { color: var(--muted); }
-.ftc-leg-line { flex: none; width: 24px; height: 0; border-top: 3px solid var(--lc); border-radius: 2px; }
+
 .ftc-leg-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ftc-leg-n { color: var(--muted); font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .ftc-handle, .ftc-legend-head .ic { transition: none; } }
@@ -1194,3 +1207,9 @@ dialog .hs-check input { width: auto; margin: 0; }
 .plottr-dialog { width: min(480px, 92vw); }
 .plottr-dialog select { width: 100%; margin-bottom: 12px; }
 .plottr-info { max-height: 50vh; overflow: auto; margin-bottom: 14px; }
+
+/* Distraction-free mode: only the page. Panel pins and the ribbon keep their state underneath. */
+html.focus-mode :is(.menubar, .tabbar, #hierarchy, #inspector, #view-manuscript .gutter, .edge, #ribbon, #toast, #find-bar, .goals-pop) { display: none !important; }
+html.focus-mode .center { flex: 1 1 100%; }
+.focus-save { position: fixed; right: 14px; bottom: 12px; z-index: 60; padding: 5px 10px; border: 1px solid var(--danger); border-radius: 6px; background: var(--surface-raised); color: var(--ink); font-size: 12px; pointer-events: none; }
+html:not(.focus-mode) .focus-save { display: none; }

@@ -108,6 +108,7 @@
         'The same for ]] and ]]]. Press Backspace right after a conversion to get the plain brackets back.'));
       pane.append(row('Highlighting', checkbox('Highlight text as soon as it is selected', 'autoHighlight'),
         'The same switch as the button on the ribbon.'));
+      pane.append(row('Pictures in notes', checkbox('Show pictures as their names; open one to see it', 'hideNotePictures')));
       pane.append(row('Typewriter mode', checkbox('Keep the line you are writing near the middle', 'typewriter'),
         'The same switch as the button on the ribbon.'));
 
@@ -125,7 +126,7 @@
       box.append(slider, out);
       pane.append(row('Autosave delay', box, 'How long to wait after you stop typing before saving. Shorter saves sooner; longer does less disk work.'));
 
-      pane.append(resetLink(['pageWidth', 'writingFont', 'writingSize', 'writingSpacing', 'smartQuotes', 'quoteStyle',
+      pane.append(resetLink(['hideNotePictures', 'pageWidth', 'writingFont', 'writingSize', 'writingSpacing', 'smartQuotes', 'quoteStyle',
         'autoEllipsis', 'smartBrackets', 'autoHighlight', 'typewriter', 'autosaveDelay'], redo));
     }
   });

@@ -214,8 +214,21 @@
   const DROP = new Set(['SCRIPT', 'STYLE', 'META', 'TITLE', 'HEAD', 'LINK', 'NOSCRIPT', 'IFRAME', 'OBJECT', 'EMBED',
     'SVG', 'IMG', 'VIDEO', 'AUDIO', 'CANVAS', 'FORM', 'INPUT', 'BUTTON', 'SELECT', 'TEXTAREA']);
 
-  function cleanInto(node, parent) {
+  // Pictures are kept only when asked for (notes), and only ones stored inside the app: nothing is loaded from elsewhere.
+  const OWN_PICTURE = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/;
+
+  function cleanInto(node, parent, images) {
     if (node.nodeType === Node.TEXT_NODE) { parent.append(node.nodeValue.replace(/\u00a0/g, ' ')); return; }
+    if (images && node.nodeType === Node.ELEMENT_NODE && node.tagName === 'IMG') {
+      const src = node.getAttribute('src') || '';
+      if (!OWN_PICTURE.test(src)) return;
+      const img = document.createElement('img');
+      img.setAttribute('src', src);
+      const name = node.getAttribute('data-name');
+      if (name) img.setAttribute('data-name', name.slice(0, 120));
+      parent.append(img);
+      return;
+    }
     if (node.nodeType !== Node.ELEMENT_NODE || DROP.has(node.tagName)) return;
     const tag = RENAME[node.tagName] || node.tagName;
     const st = node.style;
@@ -240,14 +253,14 @@
       if (deco.includes('line-through') && tag !== 'S') wraps.push('s');
       for (const w of wraps) { const el = document.createElement(w); holder.append(el); holder = el; }
     }
-    for (const child of node.childNodes) cleanInto(child, holder);
+    for (const child of node.childNodes) cleanInto(child, holder, images);
   }
 
-  function sanitize(html) {
+  function sanitize(html, { images = false } = {}) {
     const body = new DOMParser().parseFromString(html, 'text/html').body;
     const out = document.createElement('div');
-    for (const child of body.childNodes) cleanInto(child, out);
-    return out.textContent.trim() || out.querySelector('br') ? out.innerHTML : '';
+    for (const child of body.childNodes) cleanInto(child, out, images);
+    return out.textContent.trim() || out.querySelector('br, img') ? out.innerHTML : '';
   }
 
   editor.addEventListener('paste', (e) => {
@@ -282,6 +295,7 @@
     html: () => editor.innerHTML,
     text: () => editor.innerText,
     focus: () => editor.focus(),
+    restore,   // focus, with the cursor where it was
     exec,        // shared with auto-highlight.js so it gets restore() and styleWithCSS
     inEditor,
     load(html) {

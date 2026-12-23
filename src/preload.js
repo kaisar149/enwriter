@@ -51,6 +51,8 @@ contextBridge.exposeInMainWorld('api', {
   spellSetLanguage: (id) => ipcRenderer.invoke('spell:set-language', id),
   onSpellDownload: (cb) => ipcRenderer.on('spell:download', (_e, d) => cb(d)),
   onThemeUpdated: (cb) => ipcRenderer.on('theme:updated', (_e, t) => cb(t)),
+  setFocusMode: (on) => ipcRenderer.invoke('window:focus-mode', on === true),
+  onFocusModeLeft: (cb) => ipcRenderer.on('window:focus-mode-left', () => cb()),
   onBeforeClose: (cb) => ipcRenderer.on('before-close', () => cb()),
   closeReady: (ok) => ipcRenderer.send('close-ready', ok === true),
   bookRecover: (id, choice) => ipcRenderer.invoke('book:recover', id, choice),

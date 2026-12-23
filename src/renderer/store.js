@@ -66,6 +66,15 @@
   // Part 7i: relationship types. The built-ins have fixed ids so links can always find them; their
   // names and direction are fixed too (only the colour can change). `color: ''` means "use the theme's
   // --rel-<id> token"; a hex means the writer chose it. 'related' is where links go when their type is deleted.
+  // How a relationship line is drawn. The dashes are SVG stroke-dasharray values ('' is solid).
+  const LINE_STYLES = [
+    { id: '', name: 'Solid', dash: '' },
+    { id: 'dashed', name: 'Dashed', dash: '7 7' },
+    { id: 'long', name: 'Long dashes', dash: '16 8' },
+    { id: 'dotted', name: 'Dotted', dash: '0.1 6' },
+    { id: 'sparse', name: 'Wide dots', dash: '0.1 12' },
+    { id: 'dashdot', name: 'Dash and dot', dash: '12 6 0.1 6' }
+  ];
   const REL_BUILTIN = [
     { id: 'parent', name: 'parent', inverse: 'child', directed: true },
     { id: 'sibling', name: 'sibling', inverse: 'sibling', directed: false },
@@ -193,16 +202,18 @@
   // Anything that points at a character, a type or a family member that is not there is dropped,
   // so the family views never meet a dangling id.
   function normalizeFamilies() {
+    // A line style is stored only when it is not solid, so books without one stay as they were.
+    const styled = (t, saved) => { if (saved && LINE_STYLES.some((s) => s.id && s.id === saved.line)) t.line = saved.line; return t; };
     const given = Array.isArray(data.relationTypes) ? data.relationTypes : [];
     const types = REL_BUILTIN.map((b) => {
       const saved = given.find((t) => t && t.id === b.id);
-      return { ...b, color: cleanHex(saved && saved.color), builtin: true };
+      return styled({ ...b, color: cleanHex(saved && saved.color), builtin: true }, saved);
     });
     const seen = new Set(types.map((t) => t.id));
     for (const t of given) {
       if (!t || typeof t.id !== 'string' || !t.id || seen.has(t.id) || !cleanName(t.name, 60)) continue;
       seen.add(t.id);
-      types.push({ id: t.id, name: cleanName(t.name, 60), inverse: cleanName(t.inverse, 60), color: cleanHex(t.color), directed: !!t.directed, builtin: false });
+      types.push(styled({ id: t.id, name: cleanName(t.name, 60), inverse: cleanName(t.inverse, 60), color: cleanHex(t.color), directed: !!t.directed, builtin: false }, t));
     }
     data.relationTypes = types;
 
@@ -559,13 +570,15 @@
     const colourOnly = Object.keys(patch).length === 1 && 'color' in patch;
     // Colour changes coalesce by default, like the family colour, so a drag is one undo step.
     const o = opts || (colourOnly ? { coalesce: `rel-color:${id}` } : undefined);
-    return commit(colourOnly ? 'recolour relationship type' : 'edit relationship type', () => {
+    const lineOnly = Object.keys(patch).length === 1 && 'line' in patch;
+    return commit(colourOnly ? 'recolour relationship type' : lineOnly ? 'change line style' : 'edit relationship type', () => {
       const t = relType(id);
       if (!t) return;
       if ('color' in patch) {
         const c = cleanHex(patch.color);
         if (c || (t.builtin && !patch.color)) t.color = c;
       }
+      if ('line' in patch && LINE_STYLES.some((s) => s.id === patch.line)) { if (patch.line) t.line = patch.line; else delete t.line; }
       if (t.builtin) return;
       if ('name' in patch && cleanName(patch.name, 60)) t.name = cleanName(patch.name, 60);
       if ('inverse' in patch) t.inverse = cleanName(patch.inverse, 60);
@@ -1104,7 +1117,7 @@
     addEntity, updateEntity, setQuiet, deleteEntity, duplicateEntity,
     addCategory, renameCategory, deleteCategory, moveCategory,
     // part 7i
-    REL_NEUTRAL, family: findFamily, relType, suggestRelationColor,
+    REL_NEUTRAL, LINE_STYLES, family: findFamily, relType, suggestRelationColor,
     addFamily, renameFamily, setFamilyColor, setFamilyImage, removeFamilyImage, deleteFamily, reorderFamilies,
     addRelationType, updateRelationType, deleteRelationType,
     // part 7j

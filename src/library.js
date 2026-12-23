@@ -83,6 +83,7 @@ function create({ app, dialog, shell, writeAtomic }) {
     smartBrackets: true,
     autoHighlight: false,
     typewriter: false,
+    hideNotePictures: false,   // v0.8.5: pictures in notes and story pages show as their names
     autosaveDelay: 600,   // ms
     // Bottom bar (part 5d). Ids not listed in `order` are appended by the renderer, so tabs
     // added in a later version show up on their own.
@@ -110,7 +111,7 @@ function create({ app, dialog, shell, writeAtomic }) {
   let pickedFolder = null;
 
   // Same grammar as KEY_RE in renderer/shortcuts.js: modifiers in the order Ctrl+Alt+Shift, then one key.
-  const KEY_RE = /^(Ctrl\+)?(Alt\+)?(Shift\+)?(?:[A-Z0-9]|[,./;'[\]\\=`-]|Enter|Tab|Space|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Arrow(?:Up|Down|Left|Right)|Escape|F(?:[1-9]|1[0-2]))$/;
+  const KEY_RE = /^(Ctrl\+)?(MacCtrl\+)?(Alt\+)?(Shift\+)?(?:[A-Z0-9]|[,./;'[\]\\=`-]|Enter|Tab|Space|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Arrow(?:Up|Down|Left|Right)|Escape|F(?:[1-9]|1[0-2]))$/;
 
   const SETTING_RULES = {
     libraryPath: (v) => v === null || (typeof v === 'string' && v === pickedFolder),
@@ -130,6 +131,7 @@ function create({ app, dialog, shell, writeAtomic }) {
     smartBrackets: (v) => typeof v === 'boolean',
     autoHighlight: (v) => typeof v === 'boolean',
     typewriter: (v) => typeof v === 'boolean',
+    hideNotePictures: (v) => typeof v === 'boolean',
     autosaveDelay: (v) => Number.isInteger(v) && v >= 200 && v <= 2000,
     // Only the shape is checked here; the renderer decides which ids it knows. Short plain
     // ids keep a hand-edited file from smuggling anything odd into the DOM.

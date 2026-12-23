@@ -202,7 +202,8 @@
     '|', ['h2', 'Title', 'Title'], ['h3', 'Subtitle', 'Subtitle'], ['quote', '<svg class="ic"><use href="#i-quote"/></svg>', 'Quote'],
     '|', ['insertOrderedList', '<svg class="ic"><use href="#i-ol"/></svg>', 'Numbered list'], ['insertUnorderedList', '<svg class="ic"><use href="#i-ul"/></svg>', 'Bulleted list'],
     ['outdent', '<svg class="ic"><use href="#i-outdent"/></svg>', 'Decrease indent'], ['indent', '<svg class="ic"><use href="#i-indent"/></svg>', 'Increase indent'],
-    '|', ['link', '<svg class="ic"><use href="#i-link"/></svg>', 'Insert link'], ['image', '<svg class="ic"><use href="#i-image"/></svg>', 'Insert image']
+    '|', ['link', '<svg class="ic"><use href="#i-link"/></svg>', 'Insert link'], ['image', '<svg class="ic"><use href="#i-image"/></svg>', 'Insert image'],
+    ['pictures', 'Pictures', 'Pictures in this text: open or rename'], ['hidepics', 'Names only', 'Show pictures as their names (everywhere)']
   ];
 
   emw.mini = (host, { onInput }) => {
@@ -256,12 +257,45 @@
       document.execCommand('styleWithCSS', false, css);
       document.execCommand(cmd, false, value);
     };
+    const P = emw.pictures;
+    const imgHtml = (src, name) => `<img src="${emw.esc(src)}" data-name="${emw.esc(name)}">`;
     const insertImage = async (f) => {
       try {
         const url = await emw.imageToDataUrl(f, 1000);
-        run('insertImage', url);
+        const name = P.fileName(f.name) || P.nextName(new Set([...area.querySelectorAll('img')].map(P.nameOf)));
+        run('insertHTML', imgHtml(url, name));
       } catch (err) { emw.toast(err.message); }
     };
+    // A rename replaces the picture through the editing engine, so Ctrl+Z takes it back.
+    const rename = (img, name) => {
+      if (!img.isConnected) return;
+      const r = document.createRange();
+      r.selectNode(img);
+      area.focus({ preventScroll: true });
+      const s = getSelection();
+      s.removeAllRanges();
+      s.addRange(r);
+      document.execCommand('insertHTML', false, imgHtml(img.getAttribute('src'), name));
+    };
+    const openPicture = (img) => {
+      const locked = area.contentEditable !== 'true';
+      P.open(img, { rename: locked ? null : (name) => rename(img, name), back: () => area.focus({ preventScroll: true }) });
+    };
+    // The picture just before or just after the text cursor.
+    const atCaret = () => {
+      const s = getSelection();
+      if (!s.rangeCount || !area.contains(s.anchorNode)) return null;
+      const { startContainer: c, startOffset: o } = s.getRangeAt(0);
+      const around = c.nodeType === 1 ? [c.childNodes[o], c.childNodes[o - 1]]
+        : [o === c.length ? c.nextSibling : null, o === 0 ? c.previousSibling : null];
+      return around.find((n) => n && n.nodeName === 'IMG') || null;
+    };
+    area.addEventListener('click', (e) => { if (e.target.tagName === 'IMG' && P.hidden()) openPicture(e.target); });
+    area.addEventListener('dblclick', (e) => { if (e.target.tagName === 'IMG' && !P.hidden()) openPicture(e.target); });
+    const hideBtn = bar.querySelector('[data-cmd="hidepics"]');
+    const paintHide = () => hideBtn.setAttribute('aria-pressed', String(P.hidden()));
+    if (emw.settings) emw.settings.onChange((key) => { if (key === 'hideNotePictures') paintHide(); });
+    paintHide();
 
     bar.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
     bar.addEventListener('click', async (e) => {
@@ -271,6 +305,13 @@
       if (cmd === 'h2' || cmd === 'h3') run('formatBlock', `<${cmd}>`);
       else if (cmd === 'quote') run('formatBlock', '<blockquote>');
       else if (cmd === 'image') file.click();
+      else if (cmd === 'hidepics') emw.settings.set('hideNotePictures', !P.hidden());
+      else if (cmd === 'pictures') {
+        const imgs = [...area.querySelectorAll('img')];
+        const r = b.getBoundingClientRect();
+        if (!imgs.length) emw.toast('There are no pictures here yet.', { ms: 2500 });
+        else emw.menu(r.left, r.bottom + 2, imgs.map((img) => ({ label: P.nameOf(img), run: () => openPicture(img) })));
+      }
       else if (cmd === 'link') {
         const url = await emw.ask({ message: 'Link address', input: 'https://', okLabel: 'Add link' });
         const href = emw.safeUrl(url === 'https://' ? '' : url);
@@ -285,15 +326,17 @@
     file.addEventListener('change', () => { if (file.files[0]) insertImage(file.files[0]); file.value = ''; });
 
     area.addEventListener('input', (e) => {
+      P.prepare(area);
       if (emw.smartText) emw.smartText.apply(e, area);   // before onInput, so listeners see the final text
       if (onInput) onInput();
     });
     area.addEventListener('paste', (e) => {
       const img = [...(e.clipboardData.files || [])].find((f) => f.type.startsWith('image/'));
       e.preventDefault();
-      if (img) { insertImage(img); return; }
       const html = e.clipboardData.getData('text/html');
-      const clean = html ? emw.sanitize(html) : '';
+      const clean = html ? emw.sanitize(html, { images: true }) : '';
+      // Copied text that carries its own pictures keeps their names; a bare picture is read as a file.
+      if (img && !clean.includes('<img')) { insertImage(img); return; }
       document.execCommand('styleWithCSS', false, false);
       if (clean) document.execCommand('insertHTML', false, clean);
       else document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
@@ -306,12 +349,13 @@
       insertImage(img);
     });
     area.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.altKey && atCaret()) { e.preventDefault(); openPicture(atCaret()); return; }
       if (e.key === 'Tab') { e.preventDefault(); document.execCommand(e.shiftKey ? 'outdent' : 'insertText', false, '\t'); }
     });
 
     return {
       el: area,
-      load(html) { area.innerHTML = html || '<p><br></p>'; saved = null; },
+      load(html) { area.innerHTML = html || '<p><br></p>'; saved = null; P.prepare(area); },
       setReadOnly(on) { area.contentEditable = on ? 'false' : 'true'; bar.inert = !!on; },
       html: () => area.innerHTML,
       text: () => area.innerText,

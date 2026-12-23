@@ -495,10 +495,12 @@
 
   // Sanitised HTML goes in as parsed nodes, never as a string assigned to innerHTML.
   function addHtml(host, html, cls = 'dl-body') {
-    const clean = html && html.trim() ? emw.sanitize(html) : '';
+    const clean = html && html.trim() ? emw.sanitize(html, { images: true }) : '';
     if (!clean) return false;
     const box = el('div', cls);
     box.append(...new DOMParser().parseFromString(clean, 'text/html').body.childNodes);
+    emw.pictures.prepare(box);
+    box.addEventListener('click', (e) => { if (e.target.tagName === 'IMG') emw.pictures.open(e.target); });
     host.append(box);
     return true;
   }

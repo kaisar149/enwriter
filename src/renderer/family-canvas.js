@@ -8,6 +8,7 @@
   const emw = window.emw;
   const S = emw.store;
   const ft = emw.familyTree;
+  const FL = emw.familyLayout;
   if (!ft || !ft.canvas) return;   // part 7i is not loaded, so there is nothing to draw on
   const NS = 'http://www.w3.org/2000/svg';
 
@@ -243,9 +244,12 @@
     return null;
   }
 
-  // Everything that has to be drawn for the links of one family.
+  // Everything that has to be drawn for the links of one family. Parent links that run downwards come from
+  // family-layout.js: a child of a married couple gets one line that stands for both of its links.
   function linkGeometry(f, P) {
     const out = [];
+    const tree = FL.parentRoutes(P, f.links, halfW);
+    for (const r of tree.parents) out.push({ links: r.links, child: r.child, d: roundPath(r.points), arrow: null, type: typeOf('parent') });
     const pairs = new Map();
     for (const l of f.links) {
       if (l.type === 'parent') continue;
@@ -253,37 +257,35 @@
       if (!pairs.has(key)) pairs.set(key, []);
       pairs.get(key).push(l.id);
     }
-    const hash = (s) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; };
     for (const l of f.links) {
       const a = P.get(l.from), b = P.get(l.to);
-      if (!a || !b) continue;
+      if (!a || !b || tree.done.has(l.id)) continue;
       const t = typeOf(l.type);
       let pts = null, arrow = null;
-      if (l.type === 'parent' && a.gen < b.gen) {
-        const shift = ((hash(a.id) % 3) - 1) * 6;
-        pts = resolveElbow(P, elbow(a, b, shift), new Set([a.id, b.id]));
-      } else {
-        const group = pairs.get([l.from, l.to].sort().join('|')) || [l.id];
-        const i = group.indexOf(l.id);
-        const k = (i - (group.length - 1) / 2) * 7;
-        if (a.gen === b.gen) {
-          const s = sidePoints(P, a, b, k, i);
-          if (s) {
-            pts = s.pts;
-            // The points run left to right, so the arrow sits at the end that belongs to `to`.
-            if (t.directed && l.type !== 'parent') arrow = s.dir === 1 ? { at: s.pts[s.pts.length - 1], from: s.pts[s.pts.length - 2] } : { at: s.pts[0], from: s.pts[1] };
-          }
-        } else {
-          const [u, d] = a.y <= b.y ? [a, b] : [b, a];
-          pts = resolveElbow(P, elbow(u, d, k), new Set([a.id, b.id]));
-          if (t.directed) arrow = a === u ? { at: pts[pts.length - 1], from: pts[pts.length - 2] } : { at: pts[0], from: pts[1] };
+      const group = pairs.get([l.from, l.to].sort().join('|')) || [l.id];
+      const i = Math.max(0, group.indexOf(l.id));
+      const k = (i - (group.length - 1) / 2) * 7;
+      if (a.gen === b.gen) {
+        const s = sidePoints(P, a, b, k, i);
+        if (s) {
+          pts = s.pts;
+          // The points run left to right, so the arrow sits at the end that belongs to `to`.
+          if (t.directed && l.type !== 'parent') arrow = s.dir === 1 ? { at: s.pts[s.pts.length - 1], from: s.pts[s.pts.length - 2] } : { at: s.pts[0], from: s.pts[1] };
         }
+      } else {
+        const [u, d] = a.y <= b.y ? [a, b] : [b, a];
+        pts = resolveElbow(P, elbow(u, d, k), new Set([a.id, b.id]));
+        if (t.directed) arrow = a === u ? { at: pts[pts.length - 1], from: pts[pts.length - 2] } : { at: pts[0], from: pts[1] };
       }
       if (!pts) continue;
-      out.push({ link: l, d: roundPath(pts), arrow, type: t });
+      out.push({ links: [l], d: roundPath(pts), arrow, type: t });
     }
     return out;
   }
+  const lidsOf = (g) => g.dataset.lids.split(' ');
+  const readGeo = (links) => (links.length > 1
+    ? `${listOf(links.map((l) => nameOf(l.from)))} are parents of ${nameOf(links[0].to)}`
+    : readLink(links[0]));
   const arrowPath = (at, from) => {
     const ang = Math.atan2(at[1] - from[1], at[0] - from[0]);
     const c = Math.cos(ang), s = Math.sin(ang);
@@ -364,15 +366,20 @@
   function drawLinks(f, P) {
     const nodes = [];
     for (const geo of linkGeometry(f, P)) {
-      const l = geo.link;
+      const l = geo.links[0];
+      const on = geo.links.some((x) => x.id === selLink);
       const g = sv('g', { tabindex: '-1', role: 'button' }, 'ftc-link');
       g.dataset.lid = l.id;
+      g.dataset.lids = geo.links.map((x) => x.id).join(' ');
+      if (geo.links.length > 1) g.dataset.child = geo.child;
       g.style.setProperty('--lc', ft.relColor(geo.type));
-      g.setAttribute('aria-label', readLink(l));
-      g.setAttribute('aria-pressed', String(l.id === selLink));
-      if (l.id === selLink) g.classList.add('sel');
+      g.setAttribute('aria-label', readGeo(geo.links));
+      g.setAttribute('aria-pressed', String(on));
+      if (on) g.classList.add('sel');
       if (focusType && l.type !== focusType) g.classList.add('dim');
-      g.append(sv('path', { d: geo.d }, 'ftc-halo'), sv('path', { d: geo.d }, 'ftc-line'));
+      const stroke = sv('path', { d: geo.d }, 'ftc-line');
+      stroke.style.strokeDasharray = ft.dashOf(geo.type);
+      g.append(sv('path', { d: geo.d }, 'ftc-halo'), stroke);
       if (geo.arrow) g.append(sv('path', { d: arrowPath(geo.arrow.at, geo.arrow.from) }, 'ftc-arrow'));
       g.append(sv('path', { d: geo.d }, 'ftc-hitpath'));
       nodes.push(g);
@@ -404,9 +411,7 @@
       b.title = focusType === t.id ? 'Show every relationship again' : `Follow ${t.name} relationships only`;
       b.style.setProperty('--lc', ft.relColor(t));
       b.classList.toggle('unused', !n);
-      const line = el('i', 'ftc-leg-line');
-      line.setAttribute('aria-hidden', 'true');
-      b.append(line, el('span', 'ftc-leg-name', cap(t.name)), el('span', 'ftc-leg-n', String(n)));
+      b.append(ft.lineSample(ft.relColor(t), ft.dashOf(t)), el('span', 'ftc-leg-name', cap(t.name)), el('span', 'ftc-leg-n', String(n)));
       return b;
     });
     legendBody.replaceChildren(...rows);
@@ -443,7 +448,7 @@
     if (needFit && W) { needFit = false; fitView(); } else applyView();
     if (key) {
       const target = key.n ? gNodes.querySelector(`[data-nid="${CSS.escape(key.n)}"]`)
-        : key.l ? gLinks.querySelector(`[data-lid="${CSS.escape(key.l)}"]`)
+        : key.l ? gLinks.querySelector(`[data-lids~="${CSS.escape(key.l)}"]`)
           : legendBody.querySelector(`[data-tid="${CSS.escape(key.t)}"]`);
       if (target) target.focus({ preventScroll: true });
     }
@@ -453,7 +458,7 @@
   // Selection changes repaint the classes in place so a click never rebuilds the node under the pointer.
   function paintSelection() {
     for (const g of gNodes.children) { const on = g.dataset.nid === selNode; g.classList.toggle('sel', on); g.setAttribute('aria-pressed', String(on)); }
-    for (const g of gLinks.children) { const on = g.dataset.lid === selLink; g.classList.toggle('sel', on); g.setAttribute('aria-pressed', String(on)); }
+    for (const g of gLinks.children) { const on = lidsOf(g).includes(selLink); g.classList.toggle('sel', on); g.setAttribute('aria-pressed', String(on)); }
   }
   function select(nodeId, linkId = '') { selNode = nodeId; selLink = linkId; paintSelection(); }
 
@@ -631,6 +636,15 @@
   }
   const hasLinkExcept = (f, l, type) => f.links.some((k) => k.id !== l.id && k.type === type && ((k.from === l.from && k.to === l.to) || (!typeOf(type).directed && k.from === l.to && k.to === l.from)));
 
+  // A child's line from a couple stands for two links: the menu says which one to change.
+  function branchMenu(g, x, y) {
+    const f = S.family(fid);
+    const links = lidsOf(g).map((id) => f && f.links.find((l) => l.id === id)).filter(Boolean);
+    if (links.length === 1) { linkMenu(links[0].id, x, y); return; }
+    emw.menu(x, y, links.map((l) => ({ label: `${readLink(l)}…`, dot: ft.relColor(typeOf(l.type)), run: () => { select(g.dataset.child || '', l.id); linkMenu(l.id, x, y); } })));
+  }
+  const selectLine = (g) => select(g.dataset.child || '', g.dataset.lid);
+
   function removeLink(id) {
     const f = S.family(fid);
     const l = f && f.links.find((k) => k.id === id);
@@ -775,112 +789,10 @@
   }
 
   // ---- auto-arrange --------------------------------------------------------------------------------------------------------
-  // Generations come from parent links (spouses and siblings share a band), each row is ordered by where its
-  // parents are, then rows are spaced so nothing overlaps while parents sit over their children.
-  function computeLayout(f) {
-    const ids = f.members.map((m) => m.id);
-    const idx = new Map(ids.map((id, i) => [id, i]));
-    const curX = ids.map((id) => f.members[idx.get(id)].x);
-    const uf = ids.map((_, i) => i);
-    const find = (i) => { while (uf[i] !== i) { uf[i] = uf[uf[i]]; i = uf[i]; } return i; };
-    const adjSp = ids.map(() => []);   // spouses, to stand next to their partner
-    const adjSb = ids.map(() => []);   // siblings, in a row
-    const parents = [];   // [parentIndex, childIndex]
-    for (const l of f.links) {
-      const a = idx.get(l.from), b = idx.get(l.to);
-      if (a == null || b == null) continue;
-      if (l.type === 'parent') parents.push([a, b]);
-      else if (l.type === 'spouse' || l.type === 'sibling') {
-        uf[find(b)] = find(a);
-        const to = l.type === 'spouse' ? adjSp : adjSb;
-        to[a].push(b); to[b].push(a);
-      }
-    }
-    const classes = new Map();
-    ids.forEach((_, i) => { const r = find(i); if (!classes.has(r)) classes.set(r, []); classes.get(r).push(i); });
-    // Longest path from the roots, with a pass limit so a loop in the data cannot hang.
-    const gen = new Map([...classes.keys()].map((r) => [r, 0]));
-    const edges = parents.map(([p, c]) => [find(p), find(c)]).filter(([p, c]) => p !== c);
-    for (let pass = 0; pass <= classes.size; pass++) {
-      let moved = false;
-      for (const [p, c] of edges) if (gen.get(c) < gen.get(p) + 1 && gen.get(p) < S.GEN_MAX) { gen.set(c, gen.get(p) + 1); moved = true; }
-      if (!moved) break;
-    }
-    // Members of a class stay together: a partner right next to them, then the siblings in a row.
-    const byX = (a, b) => curX[a] - curX[b];
-    const orderIn = (members) => {
-      const left = new Set(members), out = [];
-      const visit = (n) => {
-        if (!left.has(n)) return;
-        left.delete(n);
-        out.push(n);
-        for (const m of adjSp[n].sort(byX)) visit(m);
-        for (const m of adjSb[n].sort(byX)) visit(m);
-      };
-      for (const start of [...members].sort(byX)) visit(start);
-      return out;
-    };
-    const rows = [];
-    for (const [r, members] of classes) {
-      const g = gen.get(r);
-      (rows[g] = rows[g] || []).push({ members: orderIn(members), w: members.length * SLOT, cur: members.reduce((s, m) => s + curX[m], 0) / members.length, x: 0 });
-    }
-    const gap = 24;
-    const pack = (units) => {   // closest positions to the wanted ones with no overlap (pool adjacent violators)
-      let off = 0;
-      const o = units.map((u, i) => { if (i) off += units[i - 1].w / 2 + u.w / 2 + gap; return off; });
-      units.forEach((u, i) => { if (u.want == null) u.want = i ? units[i - 1].want + units[i - 1].w / 2 + u.w / 2 + gap : 0; });
-      const blocks = [];
-      units.forEach((u, i) => {
-        blocks.push({ sum: u.want - o[i], n: 1 });
-        while (blocks.length > 1) {
-          const b = blocks[blocks.length - 1], a = blocks[blocks.length - 2];
-          if (a.sum / a.n <= b.sum / b.n) break;
-          a.sum += b.sum; a.n += b.n; blocks.pop();
-        }
-      });
-      let i = 0;
-      for (const b of blocks) for (let k = 0; k < b.n; k++, i++) units[i].x = b.sum / b.n + o[i];
-    };
-    const xOf = new Map();
-    const setX = (u) => u.members.forEach((m, k) => xOf.set(m, u.x - u.w / 2 + SLOT / 2 + k * SLOT));
-    const mean = (a) => a.reduce((s, v) => s + v, 0) / a.length;
-    // Top down: a row follows its parents.
-    for (const units of rows) {
-      if (!units) continue;
-      for (const u of units) {
-        const px = [];
-        for (const [p, c] of parents) if (u.members.includes(c) && xOf.has(p)) px.push(xOf.get(p));
-        u.key = px.length ? mean(px) : u.cur;
-        u.want = px.length ? u.key : null;
-      }
-      units.sort((a, b) => a.key - b.key);
-      pack(units);
-      units.forEach(setX);
-    }
-    // Bottom up: parents move over their children.
-    for (let g = rows.length - 2; g >= 0; g--) {
-      const units = rows[g];
-      if (!units) continue;
-      for (const u of units) {
-        const cx = [];
-        for (const [p, c] of parents) if (u.members.includes(p) && xOf.has(c)) cx.push(xOf.get(c));
-        u.want = cx.length ? mean(cx) : u.x;
-      }
-      pack(units);
-      units.forEach(setX);
-    }
-    const all = [...xOf.values()];
-    const mid = all.length ? (Math.min(...all) + Math.max(...all)) / 2 : 0;
-    const out = [];
-    rows.forEach((units, g) => { for (const u of units || []) for (const m of u.members) out.push({ id: ids[m], x: snap(xOf.get(m) - mid), gen: g }); });
-    return out;
-  }
-
   function autoArrange() {
     const f = S.family(fid);
     if (!f || !f.members.length) { emw.toast('Add characters to the family first.', { ms: 3000 }); return; }
-    S.moveFamilyMembers(fid, computeLayout(f), undefined, 'arrange family');
+    S.moveFamilyMembers(fid, FL.layout(f.members, f.links, { halfW, genMax: S.GEN_MAX }), undefined, 'arrange family');
     needFit = true;
     render();
     emw.toast(`Arranged ${plural(f.members.length, 'character')}`, { action: { label: 'Undo', run: () => { S.undo(); needFit = true; } } });
@@ -963,7 +875,7 @@
       drag = { kind: 'node', id, sx: e.clientX, sy: e.clientY, ox: m.x, ogen: m.gen, pid: e.pointerId, moved: false };
       return;
     }
-    if (linkEl) select('', linkEl.dataset.lid);
+    if (linkEl) selectLine(linkEl);
   });
 
   svg.addEventListener('pointermove', (e) => {
@@ -1029,7 +941,7 @@
     const l = e.target.closest && e.target.closest('.ftc-link');
     e.preventDefault();
     if (n) { select(n.dataset.nid); nodeMenu(n.dataset.nid, e.clientX, e.clientY); }
-    else if (l) { select('', l.dataset.lid); linkMenu(l.dataset.lid, e.clientX, e.clientY); }
+    else if (l) { selectLine(l); branchMenu(l, e.clientX, e.clientY); }
     else emw.menu(e.clientX, e.clientY, backgroundItems());
   });
 
@@ -1043,7 +955,7 @@
     const l = f && f.links.find((k) => k.id === g.dataset.lid);
     if (!l) { hideTip(); return; }
     const t = typeOf(l.type);
-    tip.textContent = t.directed ? `${cap(t.name)} of` : (t.id === S.REL_NEUTRAL ? 'Related' : cap(t.name));
+    tip.textContent = lidsOf(g).length > 1 ? readGeo(lidsOf(g).map((id) => f.links.find((k) => k.id === id))) : t.directed ? `${cap(t.name)} of` : (t.id === S.REL_NEUTRAL ? 'Related' : cap(t.name));
     const p = rectPoint(e);
     tip.style.left = Math.min(W - 120, p.x + 14) + 'px';
     tip.style.top = Math.max(4, p.y - 34) + 'px';
@@ -1053,7 +965,7 @@
 
   // ---- keyboard ----------------------------------------------------------------------------------------------------------------------------
   const menuAt = (node) => { const r = node.getBoundingClientRect(); return [r.left + r.width / 2, r.bottom]; };
-  const linksOf = (id) => [...gLinks.children].filter((g) => { const l = S.family(fid)?.links.find((k) => k.id === g.dataset.lid); return l && (l.from === id || l.to === id); });
+  const linksOf = (id) => [...gLinks.children].filter((g) => lidsOf(g).some((lid) => { const l = S.family(fid)?.links.find((k) => k.id === lid); return l && (l.from === id || l.to === id); }));
 
   live.addEventListener('keydown', (e) => {
     if (emw.isTextField(e.target)) return;
@@ -1074,7 +986,7 @@
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeNode(id); }
       else if (menuKey) { e.preventDefault(); select(id); const [x, y] = menuAt(nodeEl); nodeMenu(id, x, y); }
       else if (e.key === 'Escape') { select('', ''); }
-      else if ((e.key === 'l' || e.key === 'L') && plain) { const first = linksOf(id)[0]; if (first) { e.preventDefault(); linkScope = id; first.focus(); select('', first.dataset.lid); reveal(id); } }
+      else if ((e.key === 'l' || e.key === 'L') && plain) { const first = linksOf(id)[0]; if (first) { e.preventDefault(); linkScope = id; first.focus(); selectLine(first); reveal(id); } }
       else if (e.key.startsWith('Arrow') && plain) {
         e.preventDefault();
         const f = S.family(fid);
@@ -1089,8 +1001,9 @@
       }
     } else if (linkEl) {
       const id = linkEl.dataset.lid;
-      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeLink(id); }
-      else if (e.key === 'Enter' || menuKey) { e.preventDefault(); const r = linkEl.getBoundingClientRect(); linkMenu(id, r.left + r.width / 2, r.top + r.height / 2); }
+      const openMenu = () => { const r = linkEl.getBoundingClientRect(); branchMenu(linkEl, r.left + r.width / 2, r.top + r.height / 2); };
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); if (lidsOf(linkEl).length > 1) openMenu(); else removeLink(id); }
+      else if (e.key === 'Enter' || menuKey) { e.preventDefault(); openMenu(); }
       else if (e.key === 'Escape') {
         const l = S.family(fid)?.links.find((k) => k.id === id);
         const back = gNodes.querySelector(`[data-nid="${CSS.escape(linkScope || (l && l.from) || '')}"]`);
@@ -1100,10 +1013,10 @@
         const set = linkScope ? linksOf(linkScope) : [...gLinks.children];
         const at = set.indexOf(linkEl);
         const next = set[(at + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1) + set.length) % set.length];
-        if (next) { next.focus(); select('', next.dataset.lid); }
+        if (next) { next.focus(); selectLine(next); }
       }
-    } else if (e.key === 'Delete' && selNode) { e.preventDefault(); removeNode(selNode); }
-    else if (e.key === 'Delete' && selLink) { e.preventDefault(); removeLink(selLink); }
+    } else if (e.key === 'Delete' && selLink) { e.preventDefault(); removeLink(selLink); }
+    else if (e.key === 'Delete' && selNode) { e.preventDefault(); removeNode(selNode); }
   });
   live.addEventListener('keyup', (e) => { if (e.code === 'Space') { spaceDown = false; svg.classList.remove('pan-ready'); } });
   window.addEventListener('blur', () => { spaceDown = false; svg.classList.remove('pan-ready'); });

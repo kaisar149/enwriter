@@ -124,7 +124,7 @@
       { label: 'Select all', run: cmd('selectAll') }
     );
 
-    if (extra && Date.now() - extra.at < FRESH) items.push(null, ...extra.items);
+    if (extra && Date.now() - extra.at < FRESH && !emw.focusMode?.on) items.push(null, ...extra.items);
     extra = null;
 
     const x = Number.isFinite(d.x) ? d.x : 0, y = Number.isFinite(d.y) ? d.y : 0;

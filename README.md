@@ -13,6 +13,7 @@ It is built with Electron and plain JavaScript.
 - Auto highlight: a settled selection is highlighted with the ribbon's current colour.
 - Find and replace, including Replace All (a snapshot is taken first).
 - Spell check, off until switched on (F7 or the ribbon), with US or UK English and a custom dictionary.
+- Version 0.8.5: **distraction-free mode** (`F11`) shows only the page, full screen. `F11` or `Escape` puts everything back. Only undo, redo, select all and save act meanwhile; notices wait until you leave, and a failed save shows a small note.
 
 **Structure**
 - Chapters and scenes, with word counts and autosave.
@@ -22,6 +23,9 @@ It is built with Electron and plain JavaScript.
 **Story bible**
 - Characters, Places, Notes and Tags, each with categories, aliases, attributes and links to scenes.
 - Family trees: families of existing characters on a canvas, generation bands, relationship types with colours (built in or your own), auto-arrange, and export as a PNG.
+- Version 0.8.5: in **Relationships**, click a type's line to make it solid, dashed, long-dashed, dotted, wide-dotted or dash-and-dot.
+- Version 0.8.5: a married couple's children hang from one line in the middle of the spouse line. Click a child's line to choose which parent link to change. Auto-arrange keeps couples together, centres children and sets unrelated families apart.
+- Version 0.8.5: pictures in notes and story pages have names. **Names only** (above the text, or in Settings > Writing) shows each as its name; click it, or use **Pictures** or `Alt+Enter` beside one, to view and rename it.
 
 **Graph**
 - Chapters, scenes, characters, places, notes, tags and families, and how they connect. Solid lines are links you made; dashed lines are character and place names found in the text.
@@ -66,6 +70,7 @@ The table below lists the default shortcuts. It was generated from the shortcut 
 | Next tab | `Ctrl+PageDown` |
 | Previous tab | `Ctrl+PageUp` |
 | Spell check | `F7` |
+| Distraction-free mode | `F11` (`⌃⌘F` on macOS) |
 | Save and snapshot | `Ctrl+S` |
 | New chapter | `Ctrl+N` |
 | New scene | `Ctrl+Shift+N` |
@@ -136,7 +141,7 @@ On Windows and Linux the app downloads spell-check dictionaries on first use of 
 npm test
 ```
 
-The tests use Node's built-in test runner and cover saving and recovery, the writing history and the graph's data, name matching and layout.
+The tests use Node's built-in test runner and cover saving and recovery, the writing history and the graph's data, name matching and layout, family-tree layout and line routing, and picture names.
 
 ## Project layout
 
@@ -171,6 +176,9 @@ The `.github/workflows/` and `build/` folders exist in the repository but are no
 | `src/renderer/editor.js` | The rich-text editor and ribbon (contenteditable), typewriter mode. |
 | `src/renderer/entity-view.js` | Characters, Places, Notes and Tags: list-and-detail view per kind. |
 | `src/renderer/family-canvas.js` | Family trees: the SVG canvas, connecting, auto-arrange, PNG export. |
+| `src/renderer/family-layout.js` | Family trees: auto-arrange and where parent lines run (no DOM, tested). |
+| `src/renderer/focus.js` | Distraction-free mode. |
+| `src/renderer/pictures.js` | Picture names, showing pictures as names, and the picture popup. |
 | `src/renderer/family-tree.js` | Family trees: families panel and relationship types manager. |
 | `src/renderer/find.js` | Find and replace. |
 | `src/renderer/fonts.js` | System font list and the searchable font picker. |
@@ -223,7 +231,8 @@ Known limitations:
 - In the graph, a name shared by two characters or places draws no dashed line until it is clear who is meant.
 - Installers have not been built or run as part of writing this README.
 - The family tree canvas was exercised in Chromium with a stand-in for the main-process bridge, not in a full Electron run, so the PNG export's save dialog has not been seen working end to end.
-- Family tree auto-arrange is a heuristic. It avoids overlaps, but with many spouse and sibling links some lines arc over a row, and you may want to adjust by hand.
+- Family tree auto-arrange is a heuristic. It avoids overlaps, but with many spouses, sibling links or cousin marriages some lines cross or arc over a row, and you may want to adjust by hand.
+- Version 0.8.5 has been run on Linux without a window manager only; full screen has not been tried on Windows or macOS.
 - Text edits are not part of store undo; the editor uses the browser's own text undo.
 - The private shelf is not encryption (see above).
 

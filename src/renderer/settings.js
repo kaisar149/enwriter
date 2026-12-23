@@ -12,7 +12,7 @@
     // Writing and bottom bar (part 5d)
     pageWidth: 'medium', writingFont: '', writingSize: 18, writingSpacing: 1.75,
     smartQuotes: true, quoteStyle: 'en', autoEllipsis: true, smartBrackets: true, autoHighlight: false,
-    typewriter: false, autosaveDelay: 600,
+    typewriter: false, hideNotePictures: false, autosaveDelay: 600,
     tabs: { order: ['home', 'places', 'characters', 'timeline', 'manuscript', 'darlings', 'notes', 'tags', 'graph', 'history'], hidden: [] },
     statsSide: 'right',
     goalWeekStart: 'mon',   // v0.8.2

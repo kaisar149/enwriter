@@ -35,12 +35,14 @@
   <script src="writing-settings.js" defer></script>
   <script src="library-settings.js" defer></script>
   <script src="private-shelf.js" defer></script>
+  <script src="pictures.js" defer></script>
   <script src="widgets.js" defer></script>
   <script src="recovery.js" defer></script>
   <script src="scene-dialog.js" defer></script>
   <script src="timeline.js" defer></script>
   <script src="entity-view.js" defer></script>
   <script src="family-tree.js" defer></script>
+  <script src="family-layout.js" defer></script>
   <script src="family-canvas.js" defer></script>
   <script src="app.js" defer></script>
   <script src="goals.js" defer></script>
@@ -53,6 +55,7 @@
   <script src="history/view.js" defer></script>
   <script src="graph/view.js" defer></script>
   <script src="home.js" defer></script>
+  <script src="focus.js" defer></script>
 </head>
 <body>
   <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -326,6 +329,7 @@
     </form>
   </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
+  <div id="focus-save" class="focus-save" role="status" hidden>Not saved. Still trying; your text is kept.</div>
 
   <dialog id="scene-dialog" class="big" aria-label="Scene details">
     <div class="sd-body">
