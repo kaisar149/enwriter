@@ -7,16 +7,26 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>enWriter</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="history/panel.css">
+  <link rel="stylesheet" href="graph/panel.css">
   <!-- Not deferred, on purpose: applies saved theme, accent and zoom before the first paint. -->
   <script src="boot.js"></script>
   <script src="ui.js" defer></script>
   <script src="settings.js" defer></script>
   <script src="shortcuts.js" defer></script>
+  <script src="outbox.js" defer></script>
   <script src="book.js" defer></script>
   <script src="store.js" defer></script>
   <script src="fonts.js" defer></script>
   <script src="smart-text.js" defer></script>
+  <script src="names.js" defer></script>
+  <script src="history/text.js" defer></script>
+  <script src="history/model.js" defer></script>
+  <script src="graph/model.js" defer></script>
+  <script src="graph/layout.js" defer></script>
+  <script src="history/panel.js" defer></script>
   <script src="editor.js" defer></script>
+  <script src="history/recorder.js" defer></script>
   <script src="spellcheck.js" defer></script>
   <script src="spell-language.js" defer></script>
   <script src="spell-dictionary.js" defer></script>
@@ -26,6 +36,7 @@
   <script src="library-settings.js" defer></script>
   <script src="private-shelf.js" defer></script>
   <script src="widgets.js" defer></script>
+  <script src="recovery.js" defer></script>
   <script src="scene-dialog.js" defer></script>
   <script src="timeline.js" defer></script>
   <script src="entity-view.js" defer></script>
@@ -39,6 +50,8 @@
   <script src="typography.js" defer></script>
   <script src="find.js" defer></script>
   <script src="inspector.js" defer></script>
+  <script src="history/view.js" defer></script>
+  <script src="graph/view.js" defer></script>
   <script src="home.js" defer></script>
 </head>
 <body>
@@ -272,6 +285,18 @@
     </div>
     <aside id="dl-preview" class="dl-preview" aria-label="Preview"></aside>
   </section>
+
+  <section id="view-history" class="histview" hidden aria-label="History">
+    <div class="tl-toolbar">
+      <h1>History</h1>
+      <span class="spacer"></span>
+      <button id="hs-refresh" class="tool-btn" type="button">Refresh</button>
+      <button id="hs-export" class="tool-btn" type="button">Export report…</button>
+    </div>
+    <div id="hs-root" class="hs-root"></div>
+  </section>
+
+  <section id="view-graph" class="graphview" hidden aria-label="Graph"></section>
 
   <section id="blank" class="blank" hidden>
     <h1 id="blank-title"></h1>

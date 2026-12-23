@@ -71,13 +71,14 @@
   // only has to be sure the latest text is on disk.
   async function settleFiles() {
     try { await emw.actions.flush?.(); } catch { /* ignore */ }
-    for (const f of emw.flushHooks) failSafe(f);
+    for (const f of emw.flushHooks) await failSafe(f);
+    return !emw.outbox.size || emw.outbox.drain();
   }
 
   async function send(kind, id, opts = {}) {
     if (kind === 'chapter' && S.data.chapters.length <= 1) { emw.toast('A novel needs at least one chapter'); return null; }
     if (kind === 'plotline' && S.data.plotlines.length <= 1) { emw.toast('Keep at least one plotline'); return null; }
-    await settleFiles();
+    if (!(await settleFiles())) { emw.toast('Your latest changes are not saved yet, so nothing was moved'); return null; }
     const did = S.sendToDarlings(kind, id, opts);
     if (!did) { emw.toast('That could not be sent to Darlings'); return null; }
     const rec = S.findDarling(did);
@@ -134,7 +135,7 @@
       const s = getSelection();
       s.removeAllRanges();
       s.addRange(range);
-      document.execCommand('delete');
+      emw.history.mark('moved', () => document.execCommand('delete'));
     }
     emw.toast(`Sent ${quote(cap.preview)} to Darlings`, {
       // Undo puts the text back through the same restore path, so it works even after the scene was closed.
@@ -218,7 +219,7 @@
     s.removeAllRanges();
     s.addRange(r);
     document.execCommand('styleWithCSS', false, false);
-    return document.execCommand('insertHTML', false, clean) ? p.how : null;
+    return emw.history.mark('restore', () => document.execCommand('insertHTML', false, clean)) ? p.how : null;
   }
 
   // Scene is not on screen: change its stored HTML. The inserted piece is sanitised; the rest of
@@ -260,7 +261,7 @@
       const p = plan(doc.body, rec);
       insertIntoDom(doc.body, clean, rec, p);
       const out = doc.body.innerHTML;
-      await emw.files.write(sid, out);                // files first, then the store
+      await emw.files.write(sid, out, 'restore');     // files first, then the store
       S.setWords(sid, plainWords(doc.body));
       if (loaded) emw.editor.load(out);               // the editor still holds the old text; show the new
       return p.how;

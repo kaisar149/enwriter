@@ -336,7 +336,21 @@ function create({ getDir, shell, writeAtomic, checkVersion }) {
     h('snapshot:outline', (v) => outline(id(v)));
   }
 
-  return { register, recover, sweep, isRestoring: () => restoring };
+  // Snapshots of a book that cannot be opened, newest first: only those whose book.json still reads.
+  async function listUsable(dir) {
+    const out = [];
+    const root = path.join(dir, SNAP);
+    let ents = [];
+    try { ents = await fs.readdir(root, { withFileTypes: true }); } catch { return out; }
+    for (const e of ents) {
+      if (!e.isDirectory() || !ID_RE.test(e.name)) continue;
+      const m = await readMeta(path.join(root, e.name));
+      if (m && await readJson(path.join(root, e.name, 'book.json'))) out.push({ id: e.name, createdAt: m.createdAt, label: m.label, words: m.counts.words, chapters: m.counts.chapters });
+    }
+    return out.sort((a, b) => b.createdAt - a.createdAt).slice(0, 50);
+  }
+
+  return { register, recover, sweep, listUsable, isRestoring: () => restoring };
 }
 
 module.exports = { create, countsOf, fingerprint, MAX_AUTO };

@@ -13,7 +13,7 @@
     pageWidth: 'medium', writingFont: '', writingSize: 18, writingSpacing: 1.75,
     smartQuotes: true, quoteStyle: 'en', autoEllipsis: true, smartBrackets: true, autoHighlight: false,
     typewriter: false, autosaveDelay: 600,
-    tabs: { order: ['home', 'places', 'characters', 'timeline', 'manuscript', 'darlings', 'notes', 'tags'], hidden: [] },
+    tabs: { order: ['home', 'places', 'characters', 'timeline', 'manuscript', 'darlings', 'notes', 'tags', 'graph', 'history'], hidden: [] },
     statsSide: 'right',
     goalWeekStart: 'mon',   // v0.8.2
     spellcheck: false,
@@ -47,9 +47,8 @@
     const keys = Object.keys(pending);
     for (const k of keys) {
       const v = pending[k];
-      delete pending[k];
-      try { await window.api.setSetting(k, v); }
-      catch { emw.toast('Could not save that setting. It will reset next time you start.'); }
+      try { await window.api.setSetting(k, v); if (pending[k] === v) delete pending[k]; }
+      catch { emw.toast('Could not save that setting. It will be tried again.'); }
     }
   }
 

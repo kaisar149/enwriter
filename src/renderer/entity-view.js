@@ -299,9 +299,10 @@
       clearTimeout(saveTimer);
       if (!dirty || !contentId) return;
       dirty = false;
-      const id = contentId;
-      emw.files.write(id, mini.html());
+      const id = contentId, html = mini.html();
+      emw.outbox.put('file:' + id, () => window.api.writeChapter(id, html), html);
       if (kind === 'notes') S.setQuiet(kind, id, { preview: mini.text().replace(/\s+/g, ' ').trim().slice(0, 120) });
+      return emw.outbox.drain();
     }
     function scheduleContentSave() { dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(flushContent, 700); }
     emw.flushHooks.push(flushContent);
@@ -309,8 +310,12 @@
     async function loadContent(e) {
       if (!cfg.content) return;
       const token = ++loadToken;
-      let html = await emw.files.read(e.id);
+      contentId = null;
+      let html;
+      try { html = await emw.files.read(e.id); }
+      catch { if (token === loadToken) { mini.load(''); mini.setReadOnly(true); emw.toast('That text could not be read. It was left as it is.', { ms: 8000 }); } return; }
       if (token !== loadToken) return;
+      mini.setReadOnly(false);
       let legacy = false;
       if (!html && e.legacy) { html = `<p>${emw.esc(e.legacy)}</p>`; legacy = true; }
       contentId = e.id;
@@ -537,10 +542,11 @@
       stale = true;
     });
 
-    return { select, newItem };
+    return { select, newItem, selected: () => sel };
   }
 
   for (const kind of S.KINDS) views[kind] = createView(kind);
 
   emw.openEntity = (kind, id) => { emw.showView(kind); views[kind].select(id); };
+  emw.selectedEntity = (kind) => (views[kind] ? views[kind].selected() : null);   // for the graph's local view
 })();

@@ -14,6 +14,10 @@ const fs = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
 const snapshotsModule = require('./snapshots');
 const privateShelfModule = require('./private-shelf');
+const { inspectJson, inspectJsonSync, setAside } = require('./files');
+const historyModule = require('./history');
+const { buildReport } = require('./history-report');
+const { textOfHtml } = require('./renderer/history/text');
 
 const FORMAT_VERSION = 1;
 const ID_RE = /^[\w-]+$/;
@@ -81,7 +85,7 @@ function create({ app, dialog, shell, writeAtomic }) {
     autosaveDelay: 600,   // ms
     // Bottom bar (part 5d). Ids not listed in `order` are appended by the renderer, so tabs
     // added in a later version show up on their own.
-    tabs: { order: ['home', 'places', 'characters', 'timeline', 'manuscript', 'darlings', 'notes', 'tags'], hidden: [] },
+    tabs: { order: ['home', 'places', 'characters', 'timeline', 'manuscript', 'darlings', 'notes', 'tags', 'graph', 'history'], hidden: [] },
     statsSide: 'right',   // 'left' | 'right'
     goalWeekStart: 'mon', // v0.8.2: 'mon' | 'sun'; which day the weekly writing goal starts on
     // Part 7a: only the writer's keyboard changes, { actionId: [bindings] }. An empty list means unbound.
@@ -99,7 +103,7 @@ function create({ app, dialog, shell, writeAtomic }) {
   // `settings` and DEFAULTS, so settings:get, settings:get-sync and settings:set can never read or
   // write it. Only private-shelf.js (through saveSecret below) changes it.
   let secret = null;
-  const serialise = (s) => JSON.stringify(secret ? { ...s, privateShelf: secret } : s, null, 2);
+  const serialise = (s) => JSON.stringify(secret ? { ...s, privateShelf: secret } : (lost ? { ...s, privateLost: true } : s), null, 2);
   // The folder the user last picked in the native dialog. settings:set only accepts a
   // libraryPath equal to this, so the renderer can never invent a path.
   let pickedFolder = null;
@@ -167,17 +171,48 @@ function create({ app, dialog, shell, writeAtomic }) {
     return out;
   }
 
+  // settings.json has a last-good copy beside it (.bak). When neither can be read, we cannot know
+  // whether there was a private shelf password, so `lost` keeps hidden books hidden until the
+  // person resets it (it is saved, so it survives the next write).
+  let lost = false;
+  let settingsState = 'ok';        // 'ok' | 'unreadable' (never written)
+  let settingsDamaged = false;     // the main file must be set aside before it is replaced
+  const notices = [];
+  const bakOf = (file) => file + '.bak';
+
   function loadSettingsSync() {
     if (settings) return settings;
-    let saved = null;
-    try { saved = JSON.parse(require('node:fs').readFileSync(settingsFile(), 'utf8')); } catch { /* missing or corrupt: defaults */ }
+    const main = inspectJsonSync(settingsFile());
+    let saved = main.data;
+    if (main.status !== 'ok') {
+      const bak = inspectJsonSync(bakOf(settingsFile()));
+      saved = bak.data;
+      settingsState = main.status === 'unreadable' ? 'unreadable' : 'ok';
+      settingsDamaged = main.status === 'damaged';
+      if (saved) notices.push('Your settings file could not be read, so the last good copy is being used.');
+      else if (main.status !== 'missing' || bak.status !== 'missing') {
+        lost = true;
+        notices.push('Your settings file could not be read. Default settings are in use; if you had moved your library, choose its folder again in Settings.');
+      }
+    }
     settings = merged(saved);
     secret = saved && privateShelfModule.validSecret(saved.privateShelf) ? saved.privateShelf : null;
+    if (saved && saved.privateLost === true && !secret) lost = true;
     return settings;
   }
   const loadSettings = async () => loadSettingsSync();
 
-  // One write at a time: writeAtomic uses a fixed temp name, so overlapping writes would clash.
+  async function persist(text) {
+    if (settingsState === 'unreadable') throw new Error('The settings file cannot be read, so it was not changed.');
+    if (settingsDamaged) {
+      if ((await inspectJson(settingsFile())).status === 'damaged') await setAside(settingsFile());
+      settingsDamaged = false;
+    }
+    await writeAtomic(settingsFile(), text);
+    await writeAtomic(bakOf(settingsFile()), text);
+  }
+
+  // One write at a time, so the file and its copy stay in step.
   let writeChain = Promise.resolve();
   const changeListeners = [];
 
@@ -189,7 +224,7 @@ function create({ app, dialog, shell, writeAtomic }) {
     const s = loadSettingsSync();
     s[key] = value;
     const snapshot = serialise(s);
-    writeChain = writeChain.catch(() => {}).then(() => writeAtomic(settingsFile(), snapshot));
+    writeChain = writeChain.catch(() => {}).then(() => persist(snapshot));
     // Tell main right away (not after the disk write) so e.g. the native theme switches instantly.
     for (const cb of changeListeners) { try { cb(key, value); } catch { /* a listener must not break saving */ } }
     return writeChain.then(() => exposed(s));
@@ -200,10 +235,10 @@ function create({ app, dialog, shell, writeAtomic }) {
     const s = loadSettingsSync();
     secret = next;
     const snapshot = serialise(s);
-    writeChain = writeChain.catch(() => {}).then(() => writeAtomic(settingsFile(), snapshot));
+    writeChain = writeChain.catch(() => {}).then(() => persist(snapshot));
     return writeChain;
   }
-  const ps = privateShelfModule.create({ getSecret: () => secret, saveSecret });
+  const ps = privateShelfModule.create({ getSecret: () => { loadSettingsSync(); return secret; }, saveSecret });
 
   // What the renderer may see of the settings: a last-opened book that is hidden counts as unset
   // while the shelf is locked, so nothing (Home's Continue card, a fallback open) can name it.
@@ -212,11 +247,12 @@ function create({ app, dialog, shell, writeAtomic }) {
     return (typeof s.libraryPath === 'string' && path.isAbsolute(s.libraryPath)) ? s.libraryPath : path.join(app.getPath('documents'), 'enWriter');
   }
   function hiddenLockedSync(id) {
-    if (typeof id !== 'string' || ps.isUnlocked() || !secret) return false;
-    try {
-      const raw = JSON.parse(require('node:fs').readFileSync(libFile(libraryRootSync()), 'utf8'));
-      return !!(raw && raw.privateShelf && Array.isArray(raw.privateShelf.books) && raw.privateShelf.books.includes(id));
-    } catch { return false; }
+    if (typeof id !== 'string' || ps.isUnlocked() || !(secret || lost)) return false;
+    const file = libFile(libraryRootSync());
+    const main = inspectJsonSync(file);
+    const raw = main.data || inspectJsonSync(bakOf(file)).data;
+    if (!raw) return main.status !== 'missing';   // cannot tell: hide it
+    return !!(raw.privateShelf && Array.isArray(raw.privateShelf.books) && raw.privateShelf.books.includes(id));
   }
   function exposed(s) {
     const out = { ...s };
@@ -250,7 +286,7 @@ function create({ app, dialog, shell, writeAtomic }) {
   }
   const hiddenIn = (lib) => new Set(lib.privateShelf ? lib.privateShelf.books : []);
   // A book the renderer must not see or touch right now.
-  const isHiddenNow = (lib, id) => !ps.isUnlocked() && hiddenIn(lib).has(id);
+  const isHiddenNow = (lib, id) => lib.hideAll || (!ps.isUnlocked() && hiddenIn(lib).has(id));
 
   function checkVersion(obj, what) {
     const v = obj && obj.formatVersion;
@@ -261,9 +297,25 @@ function create({ app, dialog, shell, writeAtomic }) {
     }
   }
 
-  async function readJson(file) {
-    try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return null; }
+  const readJson = async (file) => (await inspectJson(file)).data;
+
+  // True when a book folder has something a blank book.json would hide: body files with text, or snapshots.
+  async function hasContent(dir) {
+    try {
+      for (const n of await fs.readdir(path.join(dir, 'Files'))) {
+        if (n.endsWith('.html') && (await fs.stat(path.join(dir, 'Files', n))).size > 0) return true;
+      }
+    } catch { /* no Files folder */ }
+    try { return (await fs.readdir(path.join(dir, 'Snapshots'))).some((n) => !n.startsWith('.')); } catch { return false; }
   }
+  // null when the book can be opened; otherwise why not.
+  async function bookProblem(dir) {
+    const r = await inspectJson(path.join(dir, 'book.json'));
+    if (r.status === 'ok') return null;
+    if (r.status === 'missing' && !(await hasContent(dir))) return null;
+    return r.status;
+  }
+  const problemText = 'This book’s book.json is damaged or cannot be read. It was left as it is. Open the book from Home to recover it.';
 
   // ---- the open book ----------------------------------------------------------------------
   let open = null;   // { id, dir }
@@ -279,6 +331,23 @@ function create({ app, dialog, shell, writeAtomic }) {
     return path.join(filesDir(), id + '.html');
   };
 
+  // ---- writing history (0.8.3) ----------------------------------------------------------------
+  let log = null;   // { dir, h } for the open book
+  function history() {
+    const { dir } = requireOpen();
+    if (!log || log.dir !== dir) log = { dir, h: historyModule.open(dir) };
+    return log.h;
+  }
+  // A history failure never stops the writing itself being saved; the gap shows up as unattributed.
+  async function logged(fn) {
+    try { await fn(history()); return true; } catch (err) { console.warn('History:', err.message); return false; }
+  }
+  async function closeHistory() {
+    const was = log;
+    log = null;
+    if (was) { try { await was.h.close(); } catch (err) { console.warn('History:', err.message); } }
+  }
+
   // ---- project snapshots (part 7e) ------------------------------------------------------------
   // Everything about snapshots lives in snapshots.js; it only needs to know where the open book is.
   const snaps = snapshotsModule.create({ getDir: () => requireOpen().dir, shell, writeAtomic, checkVersion });
@@ -289,13 +358,17 @@ function create({ app, dialog, shell, writeAtomic }) {
   // Packages are the truth; library.json only adds shelves, order and colour on top.
   async function scanBooks(root) {
     const books = [];
+    let unidentified = 0;
     let entries = [];
     try { entries = await fs.readdir(root, { withFileTypes: true }); } catch { /* empty */ }
     for (const ent of entries) {
       if (!ent.isDirectory() || !ent.name.toLowerCase().endsWith(EXT)) continue;
       const dir = path.join(root, ent.name);
-      const info = await readJson(path.join(dir, 'Meta', 'info.json'));
-      if (!info || typeof info.bookId !== 'string' || !ID_RE.test(info.bookId)) continue;
+      const valid = (i) => i && typeof i.bookId === 'string' && ID_RE.test(i.bookId);
+      const infoFile = path.join(dir, 'Meta', 'info.json');
+      let info = await readJson(infoFile);
+      if (!valid(info)) info = await readJson(bakOf(infoFile));
+      if (!valid(info)) { unidentified++; continue; }
       let newer = false;
       try { checkVersion(info, ent.name); } catch { newer = true; }
       const book = newer ? null : await readJson(path.join(dir, 'book.json'));
@@ -324,6 +397,7 @@ function create({ app, dialog, shell, writeAtomic }) {
         newerFormat: newer
       });
     }
+    books.unidentified = unidentified;
     return books;
   }
 
@@ -341,26 +415,51 @@ function create({ app, dialog, shell, writeAtomic }) {
   }
 
   // ---- library.json -----------------------------------------------------------------------
+  // A damaged or unreadable file is never written over. The last-good copy (.bak) stands in for it;
+  // without one, a private shelf fails closed: every book stays hidden until the shelf is unlocked.
   async function readLibrary(root) {
-    const raw = await readJson(libFile(root));
+    loadSettingsSync();
+    const main = await inspectJson(libFile(root));
+    let raw = main.data;
+    let fromBak = false;
+    if (!raw) {
+      raw = (await inspectJson(bakOf(libFile(root)))).data;
+      fromBak = !!raw;
+    }
     if (raw) checkVersion(raw, 'The library');
+    const bad = main.status === 'damaged' || main.status === 'unreadable';
+    const locked = !!(secret || lost);
+    if (bad) {
+      const note = raw ? 'The library file could not be read, so the last good copy is being used.'
+        : 'The library file could not be read. ' + (locked && !ps.isUnlocked() ? 'Books are hidden until the private shelf is unlocked or reset.' : 'Your books are safe; shelves may need arranging again.');
+      if (!notices.includes(note)) notices.push(note);
+    }
     const lib = {
       formatVersion: FORMAT_VERSION,
-      migrated: !!(raw && raw.migrated),
+      migrated: !!(raw && raw.migrated) || (bad && !raw),
       shelves: Array.isArray(raw && raw.shelves) ? raw.shelves : [],
       bookMeta: (raw && typeof raw.bookMeta === 'object' && raw.bookMeta) || {},
       // Part 7h, additive. Without a password the list means nothing, so it is dropped and its
       // books go back to a normal shelf the next time the library is saved.
-      privateShelf: secret ? cleanPrivate(raw && raw.privateShelf) : null
+      privateShelf: locked ? cleanPrivate(raw && raw.privateShelf) : null,
+      hideAll: bad && !raw && locked && !ps.isUnlocked(),
+      unwritable: main.status === 'unreadable',
+      damaged: main.status === 'damaged'
     };
-    return { lib, existed: !!raw };
+    return { lib, existed: !!raw && !fromBak };
   }
 
   // A library.json without the private shelf is written exactly as before (no extra key).
-  const writeLibrary = (root, lib) => {
-    const { privateShelf, ...rest } = lib;
-    return writeAtomic(libFile(root), JSON.stringify(privateShelf ? { ...rest, privateShelf } : rest, null, 2));
-  };
+  async function writeLibrary(root, lib) {
+    if (lib.unwritable || lib.hideAll) throw new Error('The library file cannot be read, so it was not changed.');
+    const { formatVersion, migrated, shelves, bookMeta, privateShelf } = lib;
+    const text = JSON.stringify({ formatVersion, migrated, shelves, bookMeta, ...(privateShelf ? { privateShelf } : {}) }, null, 2);
+    const file = libFile(root);
+    if ((await inspectJson(file)).status === 'damaged') await setAside(file);
+    await writeAtomic(file, text);
+    await writeAtomic(bakOf(file), text);
+  }
+  const canWrite = (lib) => !lib.unwritable && !lib.hideAll;
 
   // Make the shelves agree with what is on disk: drop missing books, append unshelved ones.
   function reconcile(lib, books) {
@@ -368,15 +467,15 @@ function create({ app, dialog, shell, writeAtomic }) {
     const seen = new Set();
     let changed = false;
     // Hidden books are claimed first, so they can never also sit on a normal shelf.
-    if (lib.privateShelf) {
-      const kept = lib.privateShelf.books.filter((id) => ids.has(id) && !seen.has(id) && seen.add(id));
-      if (kept.length !== lib.privateShelf.books.length) changed = true;
-      lib.privateShelf.books = kept;
-    }
+    // The hidden list is never pruned: a folder that is missing for a while (or has a damaged
+    // info.json) must not come back in plain view.
+    if (lib.privateShelf) for (const id of lib.privateShelf.books) seen.add(id);
+    // With a book folder we cannot identify, an id that seems gone may be that book: leave it shelved.
+    const keep = (id) => ids.has(id) || books.unidentified > 0;
     if (!lib.shelves.length) { lib.shelves.push({ id: randomUUID(), name: 'My Books', books: [] }); changed = true; }
     for (const sh of lib.shelves) {
       if (!Array.isArray(sh.books)) { sh.books = []; changed = true; }
-      const kept = sh.books.filter((id) => ids.has(id) && !seen.has(id) && seen.add(id));
+      const kept = sh.books.filter((id) => keep(id) && !seen.has(id) && seen.add(id));
       if (kept.length !== sh.books.length) changed = true;
       sh.books = kept;
     }
@@ -392,16 +491,23 @@ function create({ app, dialog, shell, writeAtomic }) {
   }
 
   let migrationNotice = null;
+  const told = new Set();   // warnings already shown this session
 
   async function getLibrary(consumeNotice = false) {
     const root = await libraryRoot();
     const { lib, existed } = await readLibrary(root);
     await migrateIfNeeded(root, lib);
     const books = await scanBooks(root);
-    if (reconcile(lib, books) || !existed) await writeLibrary(root, lib);
+    if ((reconcile(lib, books) || !existed) && canWrite(lib)) await writeLibrary(root, lib);
+    if (books.unidentified) {
+      const note = `${books.unidentified} book folder(s) in your library could not be identified (damaged Meta/info.json). They were left as they are.`;
+      if (!notices.includes(note)) notices.push(note);
+    }
     // Only the renderer-facing library:get consumes the notice, so the internal call made by
     // novel:load cannot swallow it before the person sees it.
     const notice = migrationNotice;
+    const warnings = consumeNotice ? notices.filter((n) => !told.has(n)) : [];
+    warnings.forEach((n) => told.add(n));
     if (consumeNotice) migrationNotice = null;
     // While locked, hidden books are left out of everything and there is no `private` key at all.
     const unlocked = ps.isUnlocked();
@@ -409,8 +515,10 @@ function create({ app, dialog, shell, writeAtomic }) {
     const out = {
       formatVersion: FORMAT_VERSION,
       shelves: lib.shelves,
-      books: books.filter((b) => unlocked || !hidden.has(b.id)).map((b) => publicBook(b, lib.bookMeta[b.id])),
-      migrationNotice: notice
+      books: books.filter((b) => !lib.hideAll && (unlocked || !hidden.has(b.id))).map((b) => publicBook(b, lib.bookMeta[b.id])),
+      migrationNotice: notice,
+      warnings,
+      privateReset: lost && !secret && hidden.size > 0 || (lost && !secret && lib.hideAll)
     };
     if (unlocked && lib.privateShelf) out.private = { name: lib.privateShelf.name, books: [...lib.privateShelf.books] };
     return out;
@@ -439,8 +547,17 @@ function create({ app, dialog, shell, writeAtomic }) {
       const list = Array.isArray(sh.books) ? sh.books.filter((id) => typeof id === 'string' && ID_RE.test(id) && ids.has(id) && !hiddenSet.has(id)) : [];
       return { id: sh.id, name, books: list };
     });
+    if (books.unidentified) {
+      const sent = new Set(shelves.flatMap((s) => s.books));
+      for (const old of lib.shelves) {
+        const unknown = (Array.isArray(old.books) ? old.books : []).filter((id) => !ids.has(id) && !sent.has(id) && !hiddenSet.has(id));
+        if (unknown.length && shelves.length) (shelves.find((s) => s.id === old.id) || shelves[0]).books.push(...unknown);
+      }
+    }
     lib.shelves = shelves;
-    lib.privateShelf = hiddenNow;
+    lib.privateShelf = hiddenNow && lib.privateShelf
+      ? { name: hiddenNow.name, books: [...new Set([...hiddenNow.books, ...lib.privateShelf.books.filter((id) => !ids.has(id))])] }
+      : hiddenNow;
     if (input.bookMeta && typeof input.bookMeta === 'object') {
       const meta = {};
       for (const [id, m] of Object.entries(input.bookMeta)) {
@@ -479,13 +596,14 @@ function create({ app, dialog, shell, writeAtomic }) {
   }
 
   async function writeInfo(dir, bookId, created) {
-    await writeAtomic(path.join(dir, 'Meta', 'info.json'), JSON.stringify({
-      formatVersion: FORMAT_VERSION, bookId, created: created || new Date().toISOString(), appVersion: app.getVersion()
-    }, null, 2));
+    const text = JSON.stringify({ formatVersion: FORMAT_VERSION, bookId, created: created || new Date().toISOString(), appVersion: app.getVersion() }, null, 2);
+    await writeAtomic(path.join(dir, 'Meta', 'info.json'), text);
+    await writeAtomic(path.join(dir, 'Meta', 'info.json.bak'), text);
   }
 
   async function createBook(title) {
     const root = await libraryRoot();
+    if (!canWrite((await readLibrary(root)).lib)) throw new Error('The library file cannot be read, so no book was created.');
     const clean = (typeof title === 'string' && title.trim()) ? title.trim().slice(0, 200) : 'Untitled Novel';
     const folder = await uniqueFolder(root, clean);
     const dir = path.join(root, folder);
@@ -508,11 +626,13 @@ function create({ app, dialog, shell, writeAtomic }) {
     if (book.newerFormat) throw new Error('This book needs a newer enWriter. Nothing was changed.');
     const clean = String(title || '').trim().slice(0, 200);
     if (!clean) throw new Error('A book needs a title');
+    if (await bookProblem(book.dir)) throw new Error(problemText);
     const data = (await readJson(path.join(book.dir, 'book.json'))) || {};
     data.title = clean;
     await writeAtomic(path.join(book.dir, 'book.json'), JSON.stringify(data, null, 2));
     // Move the folder too, unless the name would not change.
     let dir = book.dir;
+    if (open && open.id === id) await closeHistory();
     if (folderBase(clean) + EXT !== book.folder) {
       const folder = await uniqueFolder(root, clean);
       const next = path.join(root, folder);
@@ -526,12 +646,14 @@ function create({ app, dialog, shell, writeAtomic }) {
 
   async function deleteBook(id) {
     const { root, book } = await findBook(id);
-    if (open && open.id === id) open = null;
+    if (open && open.id === id) { await closeHistory(); open = null; }
     await shell.trashItem(book.dir);   // OS trash, never fs.rm: the user can always get it back
     const { lib } = await readLibrary(root);
     reconcile(lib, await scanBooks(root));
     delete lib.bookMeta[id];
-    await writeLibrary(root, lib);
+    for (const sh of lib.shelves) sh.books = sh.books.filter((x) => x !== id);
+    if (lib.privateShelf) lib.privateShelf.books = lib.privateShelf.books.filter((x) => x !== id);
+    if (canWrite(lib)) await writeLibrary(root, lib);
     return true;
   }
 
@@ -558,9 +680,7 @@ function create({ app, dialog, shell, writeAtomic }) {
     const buf = Buffer.from(m[1], 'base64');
     if (!buf.length || buf.length > COVER_MAX) throw new Error('Invalid cover image');
     await fs.mkdir(path.dirname(file), { recursive: true });
-    const tmp = file + '.tmp';
-    await fs.writeFile(tmp, buf);
-    await fs.rename(tmp, file);
+    await writeAtomic(file, buf);
     return true;
   }
 
@@ -570,8 +690,11 @@ function create({ app, dialog, shell, writeAtomic }) {
     checkVersion(info, book.folder);
     // A restore that was interrupted (crash, power cut) is finished before anything is read.
     try { await snaps.recover(book.dir); } catch { /* the book is opened as it is; nothing is made worse */ }
+    const reason = await bookProblem(book.dir);
+    if (reason) return { id: book.id, title: book.title, recovery: { id: book.id, title: book.title, reason, snapshots: await snaps.listUsable(book.dir) } };
     const data = await readJson(path.join(book.dir, 'book.json'));
     if (data) checkVersion(data, book.folder);
+    if (open && open.id !== book.id) await closeHistory();
     open = { id: book.id, dir: book.dir };
     snaps.sweep(book.dir).catch(() => {});
     try { await setSetting('lastBookId', book.id); } catch { /* not critical */ }
@@ -590,27 +713,61 @@ function create({ app, dialog, shell, writeAtomic }) {
         if (lib.books.length) throw Object.assign(new Error('Every book in the library needs a newer enWriter.'), { code: 'NEWER_FORMAT' });
         pick = await createBook('Untitled Novel');
       }
-      await openBook(pick.id);
+      const opened = await openBook(pick.id);
+      if (opened.recovery) throw new Error(problemText);
     }
     const { dir } = requireOpen();
     await fs.mkdir(path.join(dir, 'Files'), { recursive: true });
     const data = await readJson(path.join(dir, 'book.json'));
-    if (data) { checkVersion(data, 'This book'); return data; }
+    if (data) { checkVersion(data, 'This book'); await logged((h) => h.start(data, data.title)); return data; }
+    if (await bookProblem(dir)) throw new Error(problemText);
     const { first, index } = newBookData('Untitled Novel');
     await writeAtomic(path.join(dir, 'Files', first.id + '.html'), '');
     await writeAtomic(path.join(dir, 'book.json'), JSON.stringify(index, null, 2));
+    await logged((h) => h.start(index, index.title));
     return index;
+  }
+
+  // choice: { snapshot: <id> } or { blank: true }. The bad book.json is kept beside the new one, and
+  // no text file that still exists is overwritten: a snapshot only fills in what is missing.
+  async function recoverBook(id, choice) {
+    const { book } = await findBook(id);
+    if (!(await bookProblem(book.dir))) return true;
+    const target = path.join(book.dir, 'book.json');
+    let index;
+    let from = null;
+    if (choice && typeof choice.snapshot === 'string' && ID_RE.test(choice.snapshot)) {
+      from = path.join(book.dir, 'Snapshots', choice.snapshot);
+      index = await readJson(path.join(from, 'book.json'));
+      if (!index) throw new Error('That snapshot is damaged or missing. Nothing was changed.');
+      checkVersion(index, 'That snapshot');
+    } else if (choice && choice.blank === true) {
+      index = newBookData(book.title).index;
+    } else throw new Error('Unknown choice');
+    await fs.mkdir(path.join(book.dir, 'Files'), { recursive: true });
+    if (from) {
+      for (const name of await fs.readdir(path.join(from, 'Files')).catch(() => [])) {
+        try { await fs.copyFile(path.join(from, 'Files', name), path.join(book.dir, 'Files', name), require('node:fs').constants.COPYFILE_EXCL); }
+        catch (err) { if (err.code !== 'EEXIST') throw err; }
+      }
+    } else await writeAtomic(path.join(book.dir, 'Files', index.chapters[0].id + '.html'), '');
+    try { await setAside(target, { move: true }); } catch (err) { if (err.code !== 'ENOENT') throw err; }
+    await writeAtomic(target, JSON.stringify(index, null, 2));
+    try { const h = historyModule.open(book.dir); await h.sync(index, 'restore'); await h.close(); } catch (err) { console.warn('History:', err.message); }
+    return true;
   }
 
   async function writeIndex(index) {
     if (!index || typeof index !== 'object') throw new Error('Invalid book data');
     if (writesPaused()) return false;
-    return writeAtomic(bookJson(), JSON.stringify(index, null, 2));
+    const file = bookJson();
+    await logged((h) => h.index(index));
+    return writeAtomic(file, JSON.stringify(index, null, 2));
   }
 
   // ---- one-time migration of userData/novel ------------------------------------------------
   async function migrateIfNeeded(root, lib) {
-    if (lib.migrated) return;
+    if (lib.migrated || !canWrite(lib)) return;
     const old = path.join(app.getPath('userData'), 'novel');
     let hasOld = false;
     try { hasOld = (await fs.stat(old)).isDirectory(); } catch { /* nothing to migrate */ }
@@ -661,9 +818,9 @@ function create({ app, dialog, shell, writeAtomic }) {
     const a = await listTree(srcDir), b = await listTree(dstDir);
     if (a.size !== b.size) return false;
     for (const [k, v] of a) if (b.get(k) !== v) return false;
-    if (!(await readJson(path.join(dstDir, 'Meta', 'info.json')))) return false;
-    // A book from a newer enWriter is copied as is; we do not claim to understand its book.json.
-    if (!newer && !(await readJson(path.join(dstDir, 'book.json')))) return false;
+    if ((await readJson(path.join(srcDir, 'Meta', 'info.json'))) && !(await readJson(path.join(dstDir, 'Meta', 'info.json')))) return false;
+    // A book from a newer enWriter, or one that is already damaged, is copied as is.
+    if (!newer && (await readJson(path.join(srcDir, 'book.json'))) && !(await readJson(path.join(dstDir, 'book.json')))) return false;
     return true;
   }
 
@@ -695,8 +852,10 @@ function create({ app, dialog, shell, writeAtomic }) {
     try { await fs.writeFile(probe, ''); await fs.rm(probe, { force: true }); }
     catch { throw new Error('enWriter cannot write to that folder (it may be read-only). Choose a folder you can save to.'); }
     const entries = (await fs.readdir(p)).filter((n) => !n.startsWith('.'));
-    const raw = await readJson(libFile(p));
-    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const theirMain = await inspectJson(libFile(p));
+    const raw = theirMain.data || (await inspectJson(bakOf(libFile(p)))).data;
+    if (!raw && theirMain.status !== 'missing') throw new Error('That folder has a library.json that cannot be read. Nothing was changed.');
+    if (raw) {
       checkVersion(raw, 'The library in that folder');
       // The other library's hidden books (if any) are not counted while locked, same as our own.
       const theirs = secret ? cleanPrivate(raw.privateShelf) : { books: [] };
@@ -718,7 +877,7 @@ function create({ app, dialog, shell, writeAtomic }) {
     const books = await scanBooks(root);
     // Hidden books are not counted while locked, and the private shelf is never counted as a shelf.
     const hidden = hiddenIn(lib);
-    const count = ps.isUnlocked() ? books.length : books.filter((b) => !hidden.has(b.id)).length;
+    const count = books.filter((b) => !isHiddenNow(lib, b.id)).length;
     return { path: root, books: count, shelves: Math.max(1, lib.shelves.length) };
   }
 
@@ -744,6 +903,7 @@ function create({ app, dialog, shell, writeAtomic }) {
         const srcRoot = await libraryRoot();
         const { lib } = await readLibrary(srcRoot);
         const books = await scanBooks(srcRoot);
+        if (!canWrite(lib) || books.unidentified) throw new Error('Some library or book files cannot be read, so the library was not moved.');
         // Messages never name a hidden book while the shelf is locked.
         const hid = hiddenIn(lib);
         const nm = (b) => (!ps.isUnlocked() && hid.has(b.id) ? 'A book' : '“' + b.title + '”');
@@ -767,6 +927,7 @@ function create({ app, dialog, shell, writeAtomic }) {
         // Settings first: if that fails we undo and the originals are still untouched.
         try { await setSetting('libraryPath', dest); }
         catch { await rollback(); throw new Error('The new location could not be saved. Nothing was moved.'); }
+        await closeHistory();
         open = null;
         ps.lock();
         for (const b of books) {
@@ -777,6 +938,7 @@ function create({ app, dialog, shell, writeAtomic }) {
       }
 
       await setSetting('libraryPath', dest);
+      await closeHistory();
       open = null;
       ps.lock();   // a different library: whatever was unlocked stays behind
       // The last-opened id belongs to the other library.
@@ -790,6 +952,8 @@ function create({ app, dialog, shell, writeAtomic }) {
   // books is dropped first, so no book ends up hidden behind a password it was not hidden with.
   async function enablePrivate(password) {
     if (ps.enabled()) throw new Error('A private shelf password is already set.');
+    loadSettingsSync();
+    if (lost) throw new Error('Show the hidden books first (on Home), then set a new password.');
     const root = await libraryRoot();
     const { lib, existed } = await readLibrary(root);   // no secret yet: privateShelf is null here
     if (existed) { reconcile(lib, await scanBooks(root)); await writeLibrary(root, lib); }
@@ -807,10 +971,78 @@ function create({ app, dialog, shell, writeAtomic }) {
     const root = await libraryRoot();
     const { lib } = await readLibrary(root);
     lib.privateShelf = null;                 // reconcile() puts every unshelved book on the first shelf
+    lib.hideAll = false;                     // the password was just checked
     reconcile(lib, await scanBooks(root));
     await writeLibrary(root, lib);
     await ps.clear();
     return { ok: true };
+  }
+
+  // The explicit reset after the password was lost with a damaged settings.json.
+  async function resetPrivate() {
+    loadSettingsSync();
+    if (secret || !lost) return false;
+    const root = await libraryRoot();
+    lost = false;
+    try {
+      const { lib } = await readLibrary(root);
+      lib.privateShelf = null;
+      reconcile(lib, await scanBooks(root));
+      if (canWrite(lib)) await writeLibrary(root, lib);
+      writeChain = writeChain.catch(() => {}).then(() => persist(serialise(settings)));
+      await writeChain;
+    } catch (err) { lost = true; throw err; }
+    return true;
+  }
+
+  // ---- history view and report ------------------------------------------------------------------
+  async function historyData() {
+    const { dir } = requireOpen();
+    const all = await history().read();
+    const index = (await readJson(bookJson())) || {};
+    for (const ch of Array.isArray(index.chapters) ? index.chapters : []) {
+      for (const sc of Array.isArray(ch.scenes) ? ch.scenes : []) {
+        if (!sc || !ID_RE.test(sc.id)) continue;
+        let text = '';
+        try { text = textOfHtml(await fs.readFile(path.join(dir, 'Files', sc.id + '.html'), 'utf8')); } catch (err) { if (err.code !== 'ENOENT') continue; }
+        if (all.records.length && text !== (all.texts.get(sc.id) || '')) all.problems.push({ seq: all.head.seq, text: `The scene “${String(sc.title || 'Untitled scene')}” no longer matches the log (changed outside enWriter since it was opened).` });
+      }
+    }
+    return { all, index };
+  }
+
+  async function loadHistory() {
+    const { all, index } = await historyData();
+    return { title: String(index.title || ''), head: all.head, problems: all.problems, records: all.records.map((r) => ({ seq: r.seq, hash: r.hash, body: r.body })) };
+  }
+
+  async function exportHistory(opts) {
+    const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && ID_RE.test(x)).slice(0, 5000) : []);
+    const chapterIds = list(opts && opts.chapterIds);
+    if (!chapterIds.length) return { ok: false, error: 'Choose at least one chapter.' };
+    const { all, index } = await historyData();
+    const { dir } = requireOpen();
+    const appendix = [];
+    if (opts.descriptions === true) {
+      for (const ch of index.chapters.filter((c) => chapterIds.includes(c.id))) {
+        if (ch.synopsis) appendix.push({ title: 'Synopsis: ' + (ch.title || 'Chapter'), text: String(ch.synopsis) });
+        for (const sc of ch.scenes || []) if (sc.description) appendix.push({ title: 'Description: ' + (sc.title || 'Untitled scene'), text: String(sc.description) });
+      }
+    }
+    for (const id of list(opts.noteIds)) {
+      const note = (index.notes || []).find((n) => n.id === id);
+      if (!note) continue;
+      let text = '';
+      try { text = textOfHtml(await fs.readFile(path.join(dir, 'Files', id + '.html'), 'utf8')); } catch { /* no body */ }
+      appendix.push({ title: 'Note: ' + (note.name || 'Untitled'), text: text || String(note.legacy || '') });
+    }
+    const title = String(index.title || 'Untitled Novel');
+    const html = await buildReport({ title, records: all.records, head: all.head, problems: all.problems, chapterIds, appendix });
+    const name = title.replace(/[\u0000-\u001f<>:"/\\|?*]/g, ' ').trim().slice(0, 80) || 'Novel';
+    const r = await dialog.showSaveDialog({ title: 'Export writing history', defaultPath: path.join(app.getPath('documents'), name + ' - writing history.html'), filters: [{ name: 'Web page', extensions: ['html'] }] });
+    if (r.canceled || !r.filePath) return { ok: false, canceled: true };
+    await writeAtomic(r.filePath, html);
+    return { ok: true, hash: all.head.hash };
   }
 
   // ---- IPC --------------------------------------------------------------------------------
@@ -819,12 +1051,24 @@ function create({ app, dialog, shell, writeAtomic }) {
 
     h('novel:load', loadNovel);
     h('index:write', writeIndex);
-    h('chapter:read', async (id) => { try { return await fs.readFile(fileFor(id), 'utf8'); } catch { return ''; } });
-    h('chapter:write', (id, html) => {
+    h('chapter:read', async (id) => {
+      // A missing file is an empty scene. Any other failure must reach the renderer, or autosave would blank it.
+      try { return await fs.readFile(fileFor(id), 'utf8'); } catch (err) {
+        if (err.code === 'ENOENT') return '';
+        throw new Error('That text could not be read, so it was left as it is.');
+      }
+    });
+    h('chapter:write', async (id, html, bursts, src) => {
       if (typeof html !== 'string') throw new Error('Invalid content');
       if (writesPaused()) return false;
-      return writeAtomic(fileFor(id), html);
+      const file = fileFor(id);
+      // History first: an interrupted save is then recognised, not mistaken for tampering.
+      const ok = await logged((log) => log.write(id, html, bursts, typeof src === 'string' ? src : null));
+      await writeAtomic(file, html);
+      return ok ? undefined : 'history-failed';
     });
+    h('history:load', loadHistory);
+    h('history:export', exportHistory);
     h('chapter:create', async () => {
       const id = randomUUID();
       if (writesPaused()) return id;
@@ -832,7 +1076,12 @@ function create({ app, dialog, shell, writeAtomic }) {
       return id;
     });
     h('chapter:delete', (id) => (writesPaused() ? false : fs.rm(fileFor(id), { force: true })));
-    snaps.register(h);
+    snaps.register((name, fn) => h(name, name !== 'snapshot:restore' ? fn : async (...args) => {
+      const result = await fn(...args);
+      const index = await readJson(bookJson());
+      if (index) await logged((log) => log.sync(index, 'restore'));
+      return result;
+    }));
 
     // Part 7h. `status` says only whether the feature is on and whether it is unlocked.
     h('private:status', () => ps.status());
@@ -841,12 +1090,14 @@ function create({ app, dialog, shell, writeAtomic }) {
     h('private:unlock', (password) => ps.unlock(password));
     h('private:lock', () => ps.lock());
     h('private:disable', disablePrivate);
+    h('private:reset', resetPrivate);
+    h('book:recover', recoverBook);
 
     h('library:get', () => getLibrary(true));
     h('library:write', putLibrary);
     h('book:create', createBook);
     h('book:open', openBook);
-    h('book:close', async () => { open = null; return true; });
+    h('book:close', async () => { await closeHistory(); open = null; return true; });
     h('book:rename', renameBook);
     h('book:delete', deleteBook);
     h('book:cover-get', getCover);
@@ -876,10 +1127,18 @@ function create({ app, dialog, shell, writeAtomic }) {
   // Once per launch: deleted snapshots older than a week go to the OS trash, in every book of the library.
   async function startup() {
     const root = await libraryRoot();
-    for (const b of await scanBooks(root)) { try { await snaps.sweep(b.dir); } catch { /* next launch */ } }
+    for (const b of await scanBooks(root)) {
+      try {
+        await snaps.sweep(b.dir);
+        // Keep a copy of the book's identity, so a damaged info.json cannot make it vanish.
+        const info = path.join(b.dir, 'Meta', 'info.json');
+        const r = await inspectJson(info);
+        if (r.data && !b.newerFormat && (await inspectJson(bakOf(info))).status === 'missing') await writeAtomic(bakOf(info), r.text);
+      } catch { /* next launch */ }
+    }
   }
 
-  return { register, startup, lockPrivate: () => ps.lock(), getSettings: loadSettingsSync, onSettingChange: (cb) => { changeListeners.push(cb); } };
+  return { register, startup, closeHistory, lockPrivate: () => ps.lock(), getSettings: loadSettingsSync, onSettingChange: (cb) => { changeListeners.push(cb); } };
 }
 
 module.exports = { create, FORMAT_VERSION, SPELL_LANGUAGES, sanitiseWords };

@@ -191,19 +191,29 @@
   }
 
   // ---- saving ---------------------------------------------------------------------
+  // Resolves true when everything typed in the scene and the index is on disk.
   async function flush() {
     clearTimeout(timer);
-    if (frozen) return;
+    if (frozen) return true;
     // No book open (Home with nothing opened): there is nothing to write, and the main process
     // would refuse. Drop the flags so they cannot leak into the next book.
-    if (!emw.book.id) { dirtyText = false; dirtyIndex = false; return; }
-    const jobs = [];
-    if (dirtyText && curId) { dirtyText = false; jobs.push(window.api.writeChapter(curId, editor.html())); }
-    if (dirtyIndex) { dirtyIndex = false; jobs.push(window.api.writeIndex(S.data)); }
-    if (jobs.length) {
-      await Promise.all(jobs);
-      setSaveState('Saved');
+    if (!emw.book.id) { dirtyText = false; dirtyIndex = false; return true; }
+    const had = dirtyText || dirtyIndex || emw.outbox.size > 0;
+    // The outbox holds each write until it succeeds, so clearing the flags here loses nothing.
+    if (dirtyText && curId) {
+      const id = curId, html = editor.html(), bursts = emw.history.take(id);
+      emw.outbox.put('file:' + id, async () => {
+        const r = await window.api.writeChapter(id, html, bursts);
+        emw.history.saved(id, bursts);
+        if (r === 'history-failed') emw.toast('Your text is saved, but the writing history could not be recorded.', { ms: 8000 });
+      }, html);
     }
+    dirtyText = false;
+    if (dirtyIndex) { dirtyIndex = false; emw.outbox.put('index', () => window.api.writeIndex(S.data)); }
+    if (!had) return true;
+    const ok = await emw.outbox.drain();
+    if (ok && !dirtyText && !dirtyIndex) setSaveState('Saved');
+    return ok;
   }
 
   // Typing stays instant; counting and disk work happen after a pause.
@@ -226,7 +236,7 @@
   }
 
   async function openChapter(id) {
-    await flush();
+    if (!(await flush())) return;
     if (!S.find.chapter(id)) return;
     curId = null;
     curChapterId = id;
@@ -243,8 +253,9 @@
     if (S.find.chapter(id)) return openChapter(id);
     let html;
     do {
-      await flush();
-      html = await window.api.readChapter(id);
+      if (!(await flush())) return;
+      try { html = await emw.files.read(id); }
+      catch { emw.toast('That scene could not be read. It was left as it is.', { ms: 8000 }); return; }
     } while (dirtyText);   // the person typed while the file was loading
     if (!S.doc(id)) return;
     curId = id;
@@ -294,11 +305,12 @@
   }
 
   async function duplicateScene(id) {
-    await flush();
+    if (!(await flush())) return null;
+    let html;
+    try { html = await window.api.readChapter(id); } catch { emw.toast('That scene could not be read, so it was not duplicated.'); return null; }
     const newId = S.duplicateScene(id);
     if (!newId) return null;
-    const html = await window.api.readChapter(id);
-    if (html) await window.api.writeChapter(newId, html);
+    if (html) { emw.outbox.put('file:' + newId, () => window.api.writeChapter(newId, html, null, 'copied'), html); await emw.outbox.drain(); }
     emw.toast('Scene duplicated');
     return newId;
   }
@@ -522,7 +534,15 @@
 
   window.addEventListener('blur', flush);
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
-  window.api.onBeforeClose(async () => { await flush(); emw.flushHooks.forEach((f) => f()); await new Promise((r) => setTimeout(r, 60)); window.api.closeReady(); });
+  window.api.onBeforeClose(async () => {
+    let ok = false;
+    try {
+      ok = await flush();
+      for (const f of emw.flushHooks) await f();
+      ok = (await emw.outbox.drain()) && ok;
+    } catch { ok = false; }
+    window.api.closeReady(ok);
+  });
   emw.onView(updateFooter);
 
   // ---- one-time upgrade: chapter text becomes a first scene ---------------------------------
@@ -538,7 +558,7 @@
         if (html.trim() || words > 0) items.push({ chapterId: id, html });
       }
       const made = S.migrateChapters(items);
-      await Promise.all(made.map((m) => window.api.writeChapter(m.sceneId, m.html)));
+      await Promise.all(made.map((m) => window.api.writeChapter(m.sceneId, m.html, null, 'baseline')));
       await window.api.writeIndex(S.data);
     } catch {
       // Nothing was saved, so the old files are intact: reload them and try again next launch.
@@ -552,6 +572,8 @@
   // Everything this file remembers about the previous book is dropped first.
   async function startBook(bookId) {
     clearTimeout(timer);
+    emw.outbox.clear();
+    emw.history.clear();
     dirtyText = false;
     dirtyIndex = false;
     curId = null;
@@ -560,6 +582,7 @@
     chars = 0;
     editor.load('');
     setChapterMode(false);
+    pageEl.inert = true;   // nothing can be typed until a scene has been read
     loadCollapsed();
     setSaveState('Saved');
     if (!bookId) { listEl.replaceChildren(); novelTitleEl.value = ''; return; }

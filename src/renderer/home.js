@@ -87,6 +87,11 @@
       for (const id of [...covers.keys()]) if (!lib.books.get(id) || !lib.books.get(id).hasCover) covers.delete(id);
       // Reported once, by the main process, after the library moved into its new folder.
       if (l.migrationNotice) emw.toast(l.migrationNotice, { ms: 12000 });
+      if (l.warnings && l.warnings.length) {
+        emw.toast(l.warnings.join(' '), { ms: 15000, action: l.privateReset ? { label: 'Show hidden books', run: async () => {
+          try { await window.api.privateReset(); await refresh(); render(); } catch { emw.toast('The private shelf could not be reset.'); }
+        } } : undefined });
+      }
     } catch (err) {
       loadError = (err && err.message ? String(err.message) : '').replace(/^Error invoking remote method '[^']*': (Error: )?/, '')
         || 'Could not read your library.';
@@ -378,7 +383,7 @@
     if (title === null || !title.trim() || title.trim() === b.title) return;
     try {
       // Write the open book's pending changes first, so the rename cannot be overwritten by them.
-      if (emw.book.id === id) await emw.actions.flush();
+      if (emw.book.id === id && !(await emw.actions.flush())) return;
       await window.api.renameBook(id, title.trim());
       if (emw.book.id === id) emw.book.renamed(title.trim().slice(0, 200));
     } catch (err) {
@@ -456,7 +461,7 @@
     if (!b) return;
     try {
       // Leave it first, so its pending changes are saved and nothing writes to it afterwards.
-      if (emw.book.id === id) await emw.book.close();
+      if (emw.book.id === id && !(await emw.book.close())) return;
       await window.api.deleteBook(id);
     } catch {
       emw.toast('Could not move that book to the trash. Nothing was deleted.');

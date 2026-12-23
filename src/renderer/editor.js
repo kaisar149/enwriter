@@ -291,6 +291,7 @@
       savedRange = null;
       page.scrollTop = 0;
       updateEmpty();
+      if (emw.history) emw.history.loaded();
     }
   };
 

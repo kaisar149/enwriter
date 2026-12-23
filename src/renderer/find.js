@@ -421,7 +421,7 @@
     const s = getSelection();
     s.removeAllRanges();
     s.addRange(range);
-    if (text === '') document.execCommand('delete'); else document.execCommand('insertText', false, text);
+    emw.history.mark('replace', () => (text === '' ? document.execCommand('delete') : document.execCommand('insertText', false, text)));
   }
 
   async function replaceOne() {
@@ -476,7 +476,7 @@
         const starts = findAll(m, opt.q, opt);
         if (!starts.length) continue;
         for (let i = starts.length - 1; i >= 0; i--) replaceInModel(m, starts[i], opt.q.length, opt.repl);
-        try { await emw.files.write(g.id, body.innerHTML); } catch { continue; }
+        try { await emw.files.write(g.id, body.innerHTML, 'replace'); } catch { continue; }
         S.setWords(g.id, countWords(body));
         matches += starts.length;
         scenes++;

@@ -2,6 +2,8 @@ const { app, BrowserWindow, Menu, ipcMain, nativeTheme, dialog, shell, session }
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const library = require('./library');
+const { writeAtomic } = require('./files');
+const { guardClose } = require('./close-guard');
 const { SPELL_LANGUAGES, sanitiseWords } = library;
 
 // Window colours per resolved theme; must match --bg in styles.css so the window never flashes the
@@ -17,13 +19,6 @@ let lib = null;
 
 // Storage now lives in a library of .mwt packages (see library.js). The existing channels
 // (novel:load, index:write, chapter:*) still work, against whichever book is open.
-
-// Write to a temp file, then rename, so a crash never leaves a half-written file.
-async function writeAtomic(file, data) {
-  const tmp = file + '.tmp';
-  await fs.writeFile(tmp, data, 'utf8');
-  await fs.rename(tmp, file);
-}
 
 function registerIpc() {
   lib = library.create({ app, dialog, shell, writeAtomic });
@@ -226,14 +221,7 @@ function createWindow() {
   }
 
   // Ask the window to save before closing, so nothing typed is ever lost.
-  let forceClose = false;
-  win.on('close', (e) => {
-    if (forceClose) return;
-    e.preventDefault();
-    win.webContents.send('before-close');
-    setTimeout(() => { forceClose = true; if (!win.isDestroyed()) win.close(); }, 3000);
-  });
-  ipcMain.once('close-ready', () => { forceClose = true; if (!win.isDestroyed()) win.close(); });
+  guardClose({ win, ipcMain, dialog, beforeExit: () => lib.closeHistory() });
 }
 
 app.whenReady().then(() => {

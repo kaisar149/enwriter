@@ -13,7 +13,11 @@
 
   emw.esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   // Longer text (note bodies, thumbnails) lives in its own file, keyed by id.
-  emw.files = { read: (key) => window.api.readChapter(key), write: (key, text) => window.api.writeChapter(key, text) };
+  emw.files = {
+    // Text still waiting to be written is newer than what is on disk.
+    read: async (key) => { const waiting = emw.outbox.peek('file:' + key); return waiting !== undefined ? waiting : window.api.readChapter(key); },
+    write: async (key, text, src) => { const r = await window.api.writeChapter(key, text, null, src); emw.outbox.drop('file:' + key); return r; }
+  };
 
   // Reads an image file and returns a resized data URL.
   emw.imageToDataUrl = (file, maxSide = 1000) => new Promise((resolve, reject) => {
@@ -308,6 +312,7 @@
     return {
       el: area,
       load(html) { area.innerHTML = html || '<p><br></p>'; saved = null; },
+      setReadOnly(on) { area.contentEditable = on ? 'false' : 'true'; bar.inert = !!on; },
       html: () => area.innerHTML,
       text: () => area.innerText,
       focus: () => area.focus()

@@ -19,9 +19,13 @@
   const failSafe = async (fn) => { try { await fn(); } catch { /* one failing hook must not block the switch */ } };
 
   // Everything that writes to the currently open book, finished before we leave it.
+  // False means something is still unsaved, and we must not leave.
   async function settle() {
     await failSafe(() => emw.actions.flush && emw.actions.flush());
     for (const f of emw.flushHooks) await failSafe(f);
+    const ok = !emw.outbox.size || await emw.outbox.drain();
+    if (!ok) emw.toast('Your latest changes are not saved yet, so the book was left open.', { ms: 8000, action: { label: 'Retry', run: () => emw.outbox.drain() } });
+    return ok;
   }
 
   async function announce() {
@@ -47,8 +51,9 @@
       const previous = id;
       let mainSwitched = false;
       try {
-        await settle();
-        await window.api.openBook(newId);
+        if (!(await settle())) { busy = false; return false; }
+        const opened = await window.api.openBook(newId);
+        if (opened && opened.recovery) { busy = false; emw.recover(opened.recovery); return false; }
         mainSwitched = true;
         const raw = await window.api.loadNovel();
         // load() fixes the data in place, so compare before and after to see if it was upgraded.
@@ -77,7 +82,7 @@
       if (busy) return false;
       busy = true;
       try {
-        await settle();
+        if (!(await settle())) return false;
         try { await window.api.closeBook(); } catch { /* ignore */ }
         emw.store.load({});
         upgraded = false;

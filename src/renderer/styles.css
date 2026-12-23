@@ -1171,3 +1171,21 @@ dialog.ftc-picker[open] { display: flex; flex-direction: column; }
 .goals-seg-btn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
 .goals-seg-btn:focus-visible { outline-offset: -2px; }
 @media (prefers-reduced-motion: reduce) { .goal-fill { transition: none; } }
+
+/* Recovery dialog (0.8.3) */
+dialog.recovery { width: min(520px, 92vw); }
+.recovery-list { display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow-y: auto; margin-bottom: 14px; }
+.recovery-list button { text-align: left; }
+.recovery-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.recovery button { padding: 7px 11px; border: 1px solid var(--border-strong); border-radius: 6px; }
+
+/* History (0.8.3) */
+.histview { flex: 1; display: flex; flex-direction: column; min-height: 0; background: var(--page); }
+.histview[hidden] { display: none !important; }
+.hs-root { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+dialog.hs-export { width: min(520px, 92vw); max-height: 86vh; }
+.hs-export h3 { font: 600 13px var(--sans); margin: 10px 0 6px; }
+.hs-choices { max-height: 22vh; overflow-y: auto; margin-bottom: 10px; }
+.hs-check { display: block; padding: 2px 0; }
+dialog .hs-check input { width: auto; margin: 0; }
+.hs-export button { padding: 7px 11px; border: 1px solid var(--border-strong); border-radius: 6px; }

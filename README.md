@@ -2,7 +2,7 @@
 
 enWriter is a desktop app for writing novels. It works offline, and your work is kept in plain folders on your computer. It was previously called emWriter; some internal names (`window.emw`, a few `emwriter.` storage keys) still use the old name on purpose.
 
-It is built with Electron and plain JavaScript. Version `0.7.9` is declared in `package.json`.
+It is built with Electron and plain JavaScript.
 
 ## Features
 
@@ -23,7 +23,20 @@ It is built with Electron and plain JavaScript. Version `0.7.9` is declared in `
 - Characters, Places, Notes and Tags, each with categories, aliases, attributes and links to scenes.
 - Family trees: families of existing characters on a canvas, generation bands, relationship types with colours (built in or your own), auto-arrange, and export as a PNG.
 
-**Darlings**
+**Graph**
+- Chapters, scenes, characters, places, notes, tags and families, and how they connect. Solid lines are links you made; dashed lines are character and place names found in the text.
+- Pan, zoom, drag, search, filter by type, hover to highlight neighbours, click to open. The local graph shows only what is within one to three steps of the item you were last looking at.
+- The graph only reads the book. It changes nothing.
+
+**Writing history**
+- Each book keeps a log of what was typed, pasted, imported, replaced, moved, restored, undone and redone in every scene, with times.
+- The History tab has a timeline, sessions, word-count growth, tracked changes and replay.
+- Export a single HTML report that opens without enWriter. You choose the chapters. Deleted text is included; notes and descriptions are left out unless you tick them.
+- Text written before version 0.8.3 is marked as having no history.
+
+**What the history can and cannot show.** The log is a chain of hashes, so later edits, gaps and changes made outside the app are detected. Times come from your computer's clock. It cannot show who was typing, or that text was not written elsewhere and retyped. Someone with the source code could build a whole false log, so date the final hash with a third party now and then (email it to yourself or an editor, post it publicly, or use OpenTimestamps or an RFC 3161 timestamp service).
+
+**Darlings - Inspired by NEO by Hugh Howey**
 - A holding place for text, scenes, chapters and reference items (characters, places, notes, tags) you removed but may want back.
 - Project snapshots: Ctrl+S keeps a copy of the whole project, listed in Darlings, and any snapshot can be restored.
 
@@ -81,9 +94,10 @@ Actions with no default shortcut, such as the View menu items for family trees, 
   - `Files/`: chapter, scene and note bodies as HTML files, plus character thumbnails and Darlings payloads.
   - `Meta/`: `info.json` and, if the book has one, `cover.webp`.
   - `Snapshots/`: project snapshots, if you have taken any.
+  - `History/`: the writing history. Restoring a snapshot does not rewind it. Do not edit these files; the change will be reported.
 - **`settings.json`** is in the app's user data folder (Electron's `userData`, which differs by operating system). It holds per-user preferences, including custom shortcuts and the custom dictionary. It is not inside the library.
 
-Writes to these files are atomic (a temporary file is written, then renamed).
+Writes to these files are atomic (a temporary file is written and synced, then renamed). A damaged or unreadable book, library or settings file is never overwritten with a blank one; the app offers recovery. If a save fails, the text is kept, the save is retried, and closing asks first.
 
 **Backing up:** close the app and copy the library folder. A single `.mwt` folder is one book. Copy `settings.json` as well if you want your preferences and shortcuts.
 
@@ -115,6 +129,14 @@ The configured targets are NSIS on Windows, DMG on macOS, and AppImage and deb o
 
 On Windows and Linux the app downloads spell-check dictionaries on first use of a language; this needs a network connection once. On macOS the system checker picks the language itself, so the US/UK choice does not apply there.
 
+## Tests
+
+```
+npm test
+```
+
+The tests use Node's built-in test runner and cover saving and recovery, the writing history and the graph's data, name matching and layout.
+
 ## Project layout
 
 ```
@@ -124,12 +146,16 @@ src/                 all application code
 LICENSE              MIT license
 package.json         scripts, electron-builder config
 package-lock.json    dependency lockfile
+tests/               tests for `npm test`
 ```
 
 The `.github/workflows/` and `build/` folders exist in the repository but are not described further here.
 
 | File | What it does |
 | --- | --- |
+| `src/close-guard.js` | Keeps the window open if the last save fails or is slow. |
+| `src/files.js` | Atomic, queued file writes and safe JSON reading. |
+| `src/history.js`, `src/history-report.js` | The writing-history log and the exported report. |
 | `src/library.js` | Library folder, `library.json`, `.mwt` packages, `settings.json` and its validation rules, library moves. |
 | `src/main.js` | Electron main process: window, theme, spell-check language and dictionary, IPC handlers, family-tree PNG export. |
 | `src/preload.js` | The `window.api` bridge between the renderer and the main process (context isolation on). |
@@ -147,10 +173,14 @@ The `.github/workflows/` and `build/` folders exist in the repository but are no
 | `src/renderer/family-tree.js` | Family trees: families panel and relationship types manager. |
 | `src/renderer/find.js` | Find and replace. |
 | `src/renderer/fonts.js` | System font list and the searchable font picker. |
+| `src/renderer/graph/` | Graph tab: model, force layout and canvas view. |
+| `src/renderer/history/` | Writing history: recording, History tab and shared report parts. |
 | `src/renderer/home.js` | Home: shelves, covers, books. |
 | `src/renderer/index.html` | The single page: CSP, icon sprite, view containers, script load order. |
 | `src/renderer/inspector.js` | Inspector: characters and places detected in the text, attached notes. |
 | `src/renderer/legibility.js` | Keeps writer-chosen colours readable across dark and light themes. |
+| `src/renderer/names.js` | Name matching shared by the inspector and the graph. |
+| `src/renderer/outbox.js`, `src/renderer/recovery.js` | Retrying failed saves; recovering damaged files. |
 | `src/renderer/library-settings.js` | Library section of Settings: moving, starting or opening a library. |
 | `src/renderer/private-shelf.js` | Private shelf, renderer side. |
 | `src/renderer/scene-dialog.js` | Scene detail window opened from the Timeline. |
@@ -188,7 +218,8 @@ The `.github/workflows/` and `build/` folders exist in the repository but are no
 To report a problem, [open an issue](https://github.com/kaisar149/enwriter/issues). Say which version you are running (`package.json`), what you did, and what you expected.
 
 Known limitations:
-- No test suite is documented: `package.json` has no `test` script, so changes are checked by running the app.
+- Version 0.8.3 has been run on Linux only. It has not been tried on Windows or macOS, and the close-without-saving dialog has not been seen on screen.
+- In the graph, a name shared by two characters or places draws no dashed line until it is clear who is meant.
 - Installers have not been built or run as part of writing this README.
 - The family tree canvas was exercised in Chromium with a stand-in for the main-process bridge, not in a full Electron run, so the PNG export's save dialog has not been seen working end to end.
 - Family tree auto-arrange is a heuristic. It avoids overlaps, but with many spouse and sibling links some lines arc over a row, and you may want to adjust by hand.

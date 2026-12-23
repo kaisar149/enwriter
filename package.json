@@ -1,13 +1,14 @@
 {
   "name": "enWriter",
   "productName": "enWriter",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "description": "enWriter",
   "main": "src/main.js",
   "author": "Stixhi Stishi <kineticstishi19@gmail.com>",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
+    "test": "node --test",
     "pack": "electron-builder --dir",
     "dist": "electron-builder"
   },

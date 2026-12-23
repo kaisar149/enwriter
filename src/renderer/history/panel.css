@@ -1,0 +1,29 @@
+.hs-tabs { flex: none; display: flex; flex-wrap: wrap; gap: 2px; padding: 6px 14px; border-bottom: 1px solid var(--line); }
+.hs-tabs button { padding: 4px 11px; border-radius: 4px; color: var(--muted); }
+.hs-tabs button[aria-selected="true"] { color: var(--ink); background: var(--pressed); }
+.hs-pane { flex: 1; min-height: 0; overflow: auto; padding: 16px 24px 40px; }
+.hs-pane h3 { font: 600 15px var(--serif); margin: 22px 0 8px; }
+.hs-note { color: var(--muted); }
+.hs-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.hs-stat { display: flex; flex-direction: column; padding: 10px 12px; background: var(--surface-card); border: 1px solid var(--border-soft); border-radius: 6px; }
+.hs-stat b { font: 600 20px var(--serif); }
+.hs-stat span { color: var(--muted); font-size: 12px; }
+.hs-chart { width: 100%; max-width: 900px; height: auto; }
+.hs-chart text { fill: var(--muted); font-size: 11px; }
+.hs-axis { fill: none; stroke: var(--border-strong); }
+.hs-line { fill: none; stroke: var(--accent-edge); stroke-width: 2; }
+.hs-table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+.hs-table th, .hs-table td { text-align: left; vertical-align: top; padding: 5px 10px 5px 0; border-bottom: 1px solid var(--border-soft); overflow-wrap: anywhere; }
+.hs-table th { color: var(--muted); font-weight: 500; }
+.hs-btn { padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: 5px; }
+.hs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.hs-bar input[type="range"] { flex: 1; min-width: 160px; accent-color: var(--accent); }
+.hs-doc { max-width: 720px; white-space: pre-wrap; overflow-wrap: anywhere; font: 16px/1.7 var(--serif); }
+.hs-pane ins { color: var(--status-done); text-decoration: underline; margin-right: 4px; }
+.hs-doc ins { margin-right: 0; }
+.hs-pane del { color: var(--danger-ink); text-decoration: line-through; }
+.hs-pane ins[data-src="pasted"], .hs-pane ins[data-src="imported"], .hs-pane ins[data-src="external"] { background: color-mix(in srgb, var(--status-draft) 24%, transparent); }
+.hs-caret { border-left: 2px solid var(--accent-edge); }
+.hs-hash { display: block; margin-bottom: 8px; overflow-wrap: anywhere; user-select: all; }
+.hs-good { color: var(--status-done); }
+.hs-bad { color: var(--danger-ink); }

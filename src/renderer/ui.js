@@ -192,6 +192,11 @@
       ['Darlings', '', 'goDarlings'],
       ['Notes', '', 'goNotes'],
       ['Tags', '', 'goTags'],
+      ['Graph', '', 'goGraph'],
+      ['Search the graph', '', 'graphSearch'],
+      ['Local graph', '', 'graphLocal'],
+      ['Fit graph in view', '', 'graphFit'],
+      ['History', '', 'goHistory'],
       ['Customise bottom bar…', '', 'customiseBottomBar'],
       ['Goals…', 'Ctrl+Alt+G', 'goals'],
       null,
@@ -344,10 +349,12 @@
     { id: 'manuscript', label: 'Manuscript', hideable: false },
     { id: 'darlings', label: 'Darlings', hideable: true },
     { id: 'notes', label: 'Notes', hideable: true },
-    { id: 'tags', label: 'Tags', hideable: true }
+    { id: 'tags', label: 'Tags', hideable: true },
+    { id: 'graph', label: 'Graph', hideable: true },
+    { id: 'history', label: 'History', hideable: true }
   ];
   const TITLES = Object.fromEntries(TABS.map((t) => [t.id, t.label]));
-  const BUILT = ['home', 'manuscript', 'timeline', 'characters', 'places', 'notes', 'tags', 'darlings'];
+  const BUILT = ['home', 'manuscript', 'timeline', 'characters', 'places', 'notes', 'tags', 'darlings', 'graph', 'history'];
   let currentView = 'home';
   const hasBook = () => !!(emw.book && emw.book.id);
 

@@ -228,6 +228,7 @@
   async function settle() {
     await failSafe(() => emw.actions.flush && emw.actions.flush());
     for (const f of emw.flushHooks) await failSafe(f);
+    if (emw.outbox.size && !(await emw.outbox.drain())) throw new Error('Your latest changes could not be saved, so nothing was done');
   }
 
   async function saveSnapshot({ label = '', named = false } = {}) {
@@ -247,7 +248,7 @@
         emw.toast('Saved. No changes since the last snapshot.', { ms: 3500 });
       }
     } catch (err) {
-      emw.toast((errText(err) || 'The snapshot could not be saved') + '. Your writing is still saved.', { ms: 7000 });
+      emw.toast((errText(err) || 'The snapshot could not be saved') + '.', { ms: 7000 });
     } finally { busy = false; }
   }
 
@@ -281,7 +282,7 @@
     let res = null;
     let failure = '';
     try {
-      await settle();
+      try { await settle(); } catch (err) { emw.toast(errText(err) + '.', { ms: 8000 }); return; }
       emw.freezeSave(true);          // from here nothing in this window writes to the book
       document.body.inert = true;
       emw.setSaveState('Restoring…');

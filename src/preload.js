@@ -4,7 +4,9 @@ contextBridge.exposeInMainWorld('api', {
   loadNovel: () => ipcRenderer.invoke('novel:load'),
   writeIndex: (index) => ipcRenderer.invoke('index:write', index),
   readChapter: (id) => ipcRenderer.invoke('chapter:read', id),
-  writeChapter: (id, html) => ipcRenderer.invoke('chapter:write', id, html),
+  writeChapter: (id, html, bursts, src) => ipcRenderer.invoke('chapter:write', id, html, bursts, src),
+  historyLoad: () => ipcRenderer.invoke('history:load'),
+  historyExport: (opts) => ipcRenderer.invoke('history:export', opts),
   createChapter: () => ipcRenderer.invoke('chapter:create'),
   deleteChapter: (id) => ipcRenderer.invoke('chapter:delete', id),
   getLibrary: () => ipcRenderer.invoke('library:get'),
@@ -47,5 +49,7 @@ contextBridge.exposeInMainWorld('api', {
   onSpellDownload: (cb) => ipcRenderer.on('spell:download', (_e, d) => cb(d)),
   onThemeUpdated: (cb) => ipcRenderer.on('theme:updated', (_e, t) => cb(t)),
   onBeforeClose: (cb) => ipcRenderer.on('before-close', () => cb()),
-  closeReady: () => ipcRenderer.send('close-ready')
+  closeReady: (ok) => ipcRenderer.send('close-ready', ok === true),
+  bookRecover: (id, choice) => ipcRenderer.invoke('book:recover', id, choice),
+  privateReset: () => ipcRenderer.invoke('private:reset')
 });

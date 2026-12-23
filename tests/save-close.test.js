@@ -1,0 +1,66 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const { EventEmitter } = require('node:events');
+const { guardClose } = require('../src/close-guard');
+
+global.window = {};
+require('../src/renderer/outbox');
+const { outbox } = window.emw;
+
+test('a failed write stays unsaved until it succeeds', async () => {
+  let fail = true;
+  const done = [];
+  outbox.put('file:a', async () => { if (fail) throw new Error('disk'); done.push('a'); }, 'text');
+  assert.equal(await outbox.drain(), false);
+  assert.equal(outbox.peek('file:a'), 'text');
+  fail = false;
+  assert.equal(await outbox.drain(), true);
+  assert.deepEqual(done, ['a']);
+  assert.equal(outbox.size, 0);
+});
+
+test('newer text put during a write is not discarded', async () => {
+  outbox.put('k', async () => { outbox.put('k', async () => {}, 'new'); }, 'old');
+  await outbox.drain();
+  assert.equal(outbox.peek('k'), 'new');
+  outbox.clear();
+});
+
+function rig(replies, answers) {
+  const ipcMain = new EventEmitter();
+  const win = new EventEmitter();
+  const state = { closed: false, asked: 0 };
+  win.webContents = { send: () => { const r = replies.shift(); if (r !== undefined) setImmediate(() => ipcMain.emit('close-ready', { sender: win.webContents }, r)); } };
+  win.isDestroyed = () => state.closed;
+  win.close = () => {
+    let stopped = false;
+    win.emit('close', { preventDefault: () => { stopped = true; } });
+    if (!stopped) { state.closed = true; win.emit('closed'); }
+  };
+  const dialog = { showMessageBox: async () => { state.asked++; return { response: answers.shift() }; } };
+  guardClose({ win, ipcMain, dialog, timeout: 20 });
+  return { win, state };
+}
+const wait = () => new Promise((r) => setTimeout(r, 80));
+
+test('close: saved closes without asking', async () => {
+  const { win, state } = rig([true], []);
+  win.close(); await wait();
+  assert.deepEqual(state, { closed: true, asked: 0 });
+});
+test('close: failure with Keep open stays open', async () => {
+  const { win, state } = rig([false], [1]);
+  win.close(); await wait();
+  assert.deepEqual(state, { closed: false, asked: 1 });
+});
+test('close: retry after failure, then closes', async () => {
+  const { win, state } = rig([false, true], [0]);
+  win.close(); await wait();
+  assert.deepEqual(state, { closed: true, asked: 1 });
+});
+test('close: no answer in time asks; only an explicit Quit discards', async () => {
+  const { win, state } = rig([], [2]);
+  win.close(); await wait();
+  assert.deepEqual(state, { closed: true, asked: 1 });
+});
