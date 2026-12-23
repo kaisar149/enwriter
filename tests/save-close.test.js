@@ -27,7 +27,8 @@ test('newer text put during a write is not discarded', async () => {
   outbox.clear();
 });
 
-function rig(replies, answers) {
+// The timeout is generous so a busy machine cannot turn a prompt reply into a "slow" one.
+function rig(replies, answers, timeout = 2000) {
   const ipcMain = new EventEmitter();
   const win = new EventEmitter();
   const state = { closed: false, asked: 0 };
@@ -39,7 +40,7 @@ function rig(replies, answers) {
     if (!stopped) { state.closed = true; win.emit('closed'); }
   };
   const dialog = { showMessageBox: async () => { state.asked++; return { response: answers.shift() }; } };
-  guardClose({ win, ipcMain, dialog, timeout: 20 });
+  guardClose({ win, ipcMain, dialog, timeout });
   return { win, state };
 }
 const wait = () => new Promise((r) => setTimeout(r, 80));
@@ -60,7 +61,7 @@ test('close: retry after failure, then closes', async () => {
   assert.deepEqual(state, { closed: true, asked: 1 });
 });
 test('close: no answer in time asks; only an explicit Quit discards', async () => {
-  const { win, state } = rig([], [2]);
+  const { win, state } = rig([], [2], 20);
   win.close(); await wait();
   assert.deepEqual(state, { closed: true, asked: 1 });
 });
