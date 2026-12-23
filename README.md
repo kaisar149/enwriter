@@ -43,6 +43,7 @@ It is built with Electron and plain JavaScript.
 **Library**
 - Home screen with several books, shelves and covers.
 - A private shelf protected by a passphrase.
+- Version 0.8.4: **Import from Plottr** on Home turns a `.pltr` file into a new book, with a preview of what is dropped. Card descriptions become scene descriptions; the file is only read.
 - The library folder can be moved or switched in Settings.
 
 **Settings and appearance**

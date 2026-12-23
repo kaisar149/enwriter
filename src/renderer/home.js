@@ -231,6 +231,12 @@
         head.append(b);
       }
     }
+    if (lib) {
+      const imp = el('button', 'home-import', 'Import from Plottr…');
+      imp.type = 'button';
+      imp.addEventListener('click', importPlottr);
+      head.append(imp);
+    }
     root.append(head);
 
     if (!lib) {
@@ -293,6 +299,60 @@
     render();
     const c = root.querySelector(`.cover[data-id="${made.id}"]`);
     if (c) { c.tabIndex = 0; c.focus(); c.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+  }
+
+  // ---- Plottr import: pick, preview, then create a new book --------------------------------------
+  const why = (err) => String((err && err.message) || '').replace(/^Error invoking remote method '[^']*': (Error: )?/, '') || 'Nothing was changed.';
+
+  async function importPlottr() {
+    let found;
+    try { found = await window.api.plottrPick(); } catch (err) { emw.toast(why(err), { ms: 12000 }); return; }
+    if (!found) return;
+    const dlg = el('dialog', 'plottr-dialog');
+    dlg.setAttribute('aria-label', 'Import from Plottr');
+    const pick = el('select');
+    pick.setAttribute('aria-label', 'Book to import');
+    for (const b of found.books) pick.append(new Option(b.title, b.id));
+    const info = el('div', 'plottr-info');
+    const chosen = () => found.books.find((b) => b.id === pick.value);
+    const paint = () => {
+      const b = chosen();
+      const ul = el('ul');
+      for (const t of b.dropped) ul.append(el('li', null, t));
+      info.replaceChildren(el('p', null, Object.entries(b.counts).map(([k, n]) => `${k}: ${n}`).join(', ')), el('p', 'lbl', 'Dropped or changed'), ul);
+    };
+    pick.addEventListener('change', paint);
+    const foot = el('div', 'dialog-actions');
+    const cancel = el('button', 'quiet', 'Cancel');
+    const go = el('button', null, 'Import');
+    cancel.type = go.type = 'button';
+    foot.append(cancel, go);
+    dlg.append(el('h3', null, 'Import from Plottr'), found.books.length > 1 ? pick : el('p', null, found.books[0].title), info, foot);
+    document.body.append(dlg);
+    paint();
+    let busy = false;
+    cancel.addEventListener('click', () => dlg.close());
+    dlg.addEventListener('cancel', (e) => { if (busy) e.preventDefault(); });
+    dlg.addEventListener('close', () => { dlg.remove(); if (!busy) window.api.plottrCancel(); });
+    go.addEventListener('click', async () => {
+      busy = go.disabled = cancel.disabled = true;
+      const thumbs = {};
+      for (const im of chosen().images) {
+        try {
+          const [head, body] = im.data.split(',');
+          const bytes = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
+          thumbs[im.id] = await emw.imageToDataUrl(new Blob([bytes], { type: head.slice(5).split(';')[0] }));
+        } catch { /* an unreadable picture is left out */ }
+      }
+      try {
+        const made = await window.api.plottrImport(pick.value, thumbs);
+        dlg.close();
+        await refresh();
+        render();
+        emw.toast(`Imported “${made.title}” as a new book.`);
+      } catch (err) { dlg.close(); window.api.plottrCancel(); emw.toast(`Import failed. ${why(err)}`, { ms: 12000 }); }
+    });
+    dlg.showModal();
   }
 
   // ---- moving books -------------------------------------------------------------------------------

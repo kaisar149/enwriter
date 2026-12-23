@@ -16,6 +16,7 @@ const snapshotsModule = require('./snapshots');
 const privateShelfModule = require('./private-shelf');
 const { inspectJson, inspectJsonSync, setAside } = require('./files');
 const historyModule = require('./history');
+const plottr = require('./plottr');
 const { buildReport } = require('./history-report');
 const { textOfHtml } = require('./renderer/history/text');
 
@@ -621,6 +622,54 @@ function create({ app, dialog, shell, writeAtomic }) {
     return { id, title: clean };
   }
 
+  // ---- Plottr import (0.8.4). The file is only read. A book appears only once it is complete.
+  let pending = null;
+  async function plottrPick() {
+    pending = null;
+    const r = await dialog.showOpenDialog({ title: 'Import from Plottr', properties: ['openFile'], filters: [{ name: 'Plottr', extensions: ['pltr'] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const file = r.filePaths[0];
+    if ((await fs.stat(file)).size > plottr.MAX_BYTES) throw new Error('That file is over 50 MB, so it was not imported.');
+    const j = plottr.parse(await fs.readFile(file));
+    pending = { j, name: path.basename(file, path.extname(file)) };
+    return {
+      books: plottr.books(j, pending.name).map((b) => {
+        const c = plottr.convert(j, b.id, b.title);
+        return { ...b, counts: c.counts, dropped: c.dropped, images: c.images.map((id) => ({ id, data: plottr.imageOf(j, id) })) };
+      })
+    };
+  }
+
+  async function plottrImport(bookId, thumbs) {
+    const from = pending;
+    const book = from && plottr.books(from.j, from.name).find((b) => b.id === bookId);
+    if (!book) throw new Error('Choose the Plottr file again.');
+    const root = await libraryRoot();
+    if (!canWrite((await readLibrary(root)).lib)) throw new Error('The library file cannot be read, so no book was created.');
+    const { index, files } = plottr.convert(from.j, book.id, book.title, thumbs && typeof thumbs === 'object' ? thumbs : {});
+    for (const n of await fs.readdir(root)) if (n.startsWith('.import-')) await fs.rm(path.join(root, n), { recursive: true, force: true });
+    const id = randomUUID();
+    let dir = path.join(root, '.import-' + id);
+    try {
+      await fs.mkdir(path.join(dir, 'Files'), { recursive: true });
+      await fs.mkdir(path.join(dir, 'Meta'), { recursive: true });
+      for (const [key, text] of Object.entries(files)) await writeAtomic(path.join(dir, 'Files', key + '.html'), text);
+      await writeAtomic(path.join(dir, 'book.json'), JSON.stringify(index, null, 2));
+      await writeInfo(dir, id);
+      const dest = path.join(root, await uniqueFolder(root, book.title));
+      await fs.rename(dir, dest);
+      dir = dest;
+      const { lib } = await readLibrary(root);
+      reconcile(lib, await scanBooks(root));
+      await writeLibrary(root, lib);
+    } catch (err) {
+      await fs.rm(dir, { recursive: true, force: true });
+      throw err;
+    }
+    pending = null;
+    return { id, title: book.title };
+  }
+
   async function renameBook(id, title) {
     const { root, book } = await findBook(id);
     if (book.newerFormat) throw new Error('This book needs a newer enWriter. Nothing was changed.');
@@ -1096,6 +1145,9 @@ function create({ app, dialog, shell, writeAtomic }) {
     h('library:get', () => getLibrary(true));
     h('library:write', putLibrary);
     h('book:create', createBook);
+    h('plottr:pick', plottrPick);
+    h('plottr:import', plottrImport);
+    h('plottr:cancel', () => { pending = null; return true; });
     h('book:open', openBook);
     h('book:close', async () => { await closeHistory(); open = null; return true; });
     h('book:rename', renameBook);

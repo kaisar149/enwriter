@@ -1,3 +1,25 @@
+# enWriter v0.8.4 handoff #2 (importer complete)
+
+## Done
+- src/plottr.js (parse + convert); library.js plottrPick/plottrImport; preload.js; renderer/home.js
+  (button + preview); styles.css; tests/plottr.test.js; README; version 0.8.4.
+- Owner approved all recommendations; password reset dropped (owner edits settings.json).
+- Card descriptions -> scene descriptions; no scene text is imported, so nothing is logged as typed.
+
+## Owner's samples (Plottr 2026.5/2026.6)
+Single book, beats titled "auto" (-> unnamed chapters), positionInBeat, character fields in
+attributes[{id,bookId:'all',value}] defined in top-level attributes.characters (base-attribute or text).
+
+## Tested
+`npm test` 32/32; all four samples convert; Electron (Linux, xvfb): Mind_Melt picked (dialog stubbed),
+previewed, imported, opened, no console errors.
+
+## Not tested
+Native file dialog, Windows, macOS, visual check of either theme, images (none in samples),
+multi-book series, nested beats with real files, other three samples in Electron.
+
+# Previous handoff (0.8.3)
+
 # enWriter v0.8.3 handoff #3 (v0.8.3 complete)
 
 ## Done: Part 3 (graph), README, version
