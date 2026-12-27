@@ -149,7 +149,7 @@
     }
 
     const text = el('div', 'cv-text');
-    text.append(el('div', 'cv-title', b.title));
+    text.append(el('div', 'cover-title', b.title));
     const pen = penName();
     if (pen) text.append(el('div', 'cv-pen', pen));
     c.append(text);

@@ -116,8 +116,8 @@
     root.dataset.themePref = current.theme;
     root.style.setProperty('--accent', current.accent);
     updateAccentRoles(current.accent);
-    // Explicit "reduce" forces it on; null follows the OS through the media query in the CSS.
-    root.dataset.motion = current.reduceMotion === true ? 'reduce' : '';
+    // The setting forces it on or off; null follows the OS through the media query in the CSS.
+    root.dataset.motion = current.reduceMotion === true ? 'reduce' : current.reduceMotion === false ? 'full' : '';
     try { window.api.setZoom(current.uiScale / 100); } catch { /* keep the current zoom */ }
     // Things that mirror a theme colour in JS (the ribbon's colour pickers) repaint on this.
     try { root.dispatchEvent(new CustomEvent('emw:themechange', { detail: { theme: root.dataset.theme } })); } catch { /* nothing is listening yet */ }
