@@ -10,6 +10,40 @@
     const n = nodes.length;
     const x = new Float64Array(n), y = new Float64Array(n), vx = new Float64Array(n), vy = new Float64Array(n);
     const index = new Map(nodes.map((d, i) => [d.key, i]));
+    // A force tick alone exceeds the frame budget at this scale. Walk neighbours
+    // in book order and fold the walk into rows so related items stay close.
+    if (n > 3000 || edges.length > 12000) {
+      const adj = Array.from({ length: n }, () => []);
+      for (const e of edges) {
+        const a = index.get(e.a), b = index.get(e.b);
+        if (a === undefined || b === undefined) continue;
+        adj[a].push(b);
+        adj[b].push(a);
+      }
+      const width = Math.ceil(Math.sqrt(n * 1.5));
+      const seen = new Uint8Array(n);
+      let slot = 0;
+      for (let root = 0; root < n; root++) {
+        if (seen[root]) continue;
+        const pending = [root];
+        while (pending.length) {
+          const i = pending.pop();
+          if (seen[i]) continue;
+          seen[i] = 1;
+          const row = Math.floor(slot / width), col = slot++ % width;
+          x[i] = (row % 2 ? width - col - 1 : col) * 48;
+          y[i] = row * 48;
+          for (const j of adj[i]) if (!seen[j]) pending.push(j);
+        }
+      }
+      return {
+        x, y, index, overview: true, settled: () => true,
+        tick() {}, reheat() {},
+        hold(i, px, py) { if (i >= 0) { x[i] = px; y[i] = py; } },
+        // Do not seed a small local force layout with distant grid positions.
+        positions: (into = new Map()) => into
+      };
+    }
     const links = edges.map((e) => [index.get(e.a), index.get(e.b), e.kind === 'mention' ? 0.4 : 1])
       .filter(([a, b]) => a !== undefined && b !== undefined);
     const degree = new Uint32Array(n);

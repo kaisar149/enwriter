@@ -164,7 +164,9 @@
     if (center && !graph.byKey.has(center)) center = '';
     shown = M.view(graph, { hidden: prefs.hidden, mentions: prefs.mentions, center, depth: prefs.depth });
     near = M.adjacency(shown.edges);
+    const previous = layout;
     layout = emw.graphLayout.create(shown.nodes, shown.edges, positions);
+    if (previous && previous.overview !== layout.overview) needFit = true;
     for (const [type, b] of typeButtons) b.setAttribute('aria-pressed', String(!prefs.hidden.has(type)));
     mentionsBtn.setAttribute('aria-pressed', String(prefs.mentions));
     localBtn.setAttribute('aria-pressed', String(!!center));
@@ -174,6 +176,7 @@
     if (!layout.index.has(hover)) hover = '';
     const links = shown.edges.length;
     summary.textContent = `${shown.nodes.length.toLocaleString()} items, ${links.toLocaleString()} ${links === 1 ? 'connection' : 'connections'}`;
+    if (layout.overview) summary.textContent += ' · Hover to see links';
     message.textContent = shown.nodes.length ? '' : 'Nothing to show. Turn a type back on above.';
     if (needFit) userMoved = false;
     request();
@@ -209,6 +212,7 @@
     const { z } = cam;
     const sx = (i) => x[i] * z + cam.x, sy = (i) => y[i] * z + cam.y;
     const focus = hover || found;
+    const compact = layout.overview && z < 0.35;
     const lit = focus && index.has(focus) ? new Set([focus, ...(near.get(focus) || [])]) : null;
 
     // Edges in a few batches: far cheaper than one stroke per edge. Those wholly off one side are skipped.
@@ -218,6 +222,9 @@
         if (e.kind !== kind || (!!lit && (e.a === focus || e.b === focus)) !== hot) continue;
         const a = index.get(e.a), b = index.get(e.b);
         const ax = sx(a), ay = sy(a), bx = sx(b), by = sy(b);
+        // In a dense zoomed view skip background links whose endpoints are both offscreen.
+        if (layout.overview && !hot && (ax < 0 || ax > W || ay < 0 || ay > H)
+          && (bx < 0 || bx > W || by < 0 || by > H)) continue;
         if ((ax < 0 && bx < 0) || (ax > W && bx > W) || (ay < 0 && by < 0) || (ay > H && by > H)) continue;
         ctx.moveTo(ax, ay);
         ctx.lineTo(bx, by);
@@ -226,6 +233,8 @@
     };
     ctx.lineWidth = 1;
     for (const hot of [false, true]) {
+      if (hot && !lit) continue;
+      if (layout.overview && !hot && compact) continue;
       ctx.strokeStyle = hot ? colors.accent : colors.muted;
       ctx.globalAlpha = hot ? 0.95 : lit ? 0.1 : shown.edges.length > 1500 ? 0.25 : 0.45;
       ctx.setLineDash([]);
@@ -249,13 +258,23 @@
 
     const size = Math.max(.55, Math.min(1.5, z));
     const labels = [];
-    for (const n of shown.nodes) {
-      const i = index.get(n.key);
-      const px = sx(i), py = sy(i), r = radius(n) * size;
+    const dot = Math.max(1, Math.min(5, z * 36));
+    let lastColor;
+    ctx.globalAlpha = lit ? 0.2 : 1;
+    for (let i = 0; i < shown.nodes.length; i++) {
+      const n = shown.nodes[i];
+      const px = sx(i), py = sy(i);
+      const color = n.color || colors[n.type];
+      if (compact && !lit?.has(n.key) && n.key !== current && n.key !== center) {
+        if (color !== lastColor) ctx.fillStyle = lastColor = color;
+        ctx.fillRect(Math.round(px - dot / 2), Math.round(py - dot / 2), dot, dot);
+        continue;
+      }
+      const r = radius(n) * size;
       if (px < -r - 80 || px > W + r + 80 || py < -r - 30 || py > H + r) continue;
       const dim = lit && !lit.has(n.key);
       ctx.globalAlpha = dim ? 0.2 : 1;
-      const color = n.color || colors[n.type];
+      lastColor = null;
       shape(n.type, px, py, r);
       if (n.type === 'family') { ctx.lineWidth = 3; ctx.strokeStyle = color; ctx.fillStyle = colors.page; ctx.fill(); ctx.stroke(); }
       else { ctx.fillStyle = color; ctx.fill(); }
@@ -266,6 +285,7 @@
         ctx.strokeStyle = colors.accent;
         ctx.stroke();
       }
+      if (compact) ctx.globalAlpha = lit ? 0.2 : 1;
       // Names appear as you zoom in; the best-connected ones first. A highlighted group is always named.
       const important = n.key === center || n.key === current || (lit && lit.has(n.key));
       if (!dim && (important || z > 1.05 || (z > .6 && (near.get(n.key)?.size || 0) > 2) || shown.nodes.length <= 60)) {
@@ -310,6 +330,7 @@
       return;
     }
     if (message.textContent === 'Arranging…') message.textContent = '';
+    if (!W || !H) return; // ResizeObserver requests the first frame once measurable.
     if (needFit && !userMoved) { fit(false); if (layout.settled()) needFit = false; }
     draw();
     if (!layout.settled()) request();
@@ -376,8 +397,9 @@
     let best = '', bestD = Infinity;
     const size = Math.max(.55, Math.min(1.5, cam.z));
     shown.nodes.forEach((n, i) => {
-      const d = Math.hypot(layout.x[i] * cam.z + cam.x - p.x, layout.y[i] * cam.z + cam.y - p.y);
-      if (d < radius(n) * size + 4 && d < bestD) { bestD = d; best = n.key; }
+      const dx = layout.x[i] * cam.z + cam.x - p.x, dy = layout.y[i] * cam.z + cam.y - p.y;
+      const d = dx * dx + dy * dy;
+      if (d < bestD && d < (radius(n) * size + 4) ** 2) { bestD = d; best = n.key; }
     });
     return best;
   }

@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, senpai]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -51,9 +51,12 @@ jobs:
           cache: npm
 
       - run: npm ci
-      - name: Check Electron IPC and rich-text editors
-        if: runner.os == 'Windows'
+      - name: Check Electron book launches, saves and recovery
+        if: runner.os != 'Linux'
         run: npm run test:electron
+      - name: Check Electron under Xvfb
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run test:electron
 
       # --publish never: electron-builder only builds; the release job below does the uploading.
       # Pull requests: portable test builds. Pushes, tags and manual runs: the real installers.
@@ -69,6 +72,13 @@ jobs:
         env:
           # No signing certificates are configured, so skip the macOS identity lookup.
           CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: Verify Windows folder action and uninstall
+        if: runner.os == 'Windows' && github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./scripts/check-installer.ps1
 
       - uses: actions/upload-artifact@v7
         with:

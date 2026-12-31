@@ -130,12 +130,15 @@
     }
 
     // Older saves kept names as text on scenes; turn them into real characters, places and tags.
+    // Keep these indexes local to normalization. Subsequent edits can replace entire lists.
+    const ids = Object.fromEntries(KINDS.map(kind => [kind, new Set(data[kind].map(e => e.id))]));
     const ensure = (kind, v) => {
-      if (data[kind].some((e) => e.id === v)) return v;
+      if (ids[kind].has(v)) return v;
       const found = data[kind].find((e) => e.name.toLowerCase() === String(v).toLowerCase());
       if (found) return found.id;
       const e = Object.assign(entityDefaults[kind](), { id: uid(), name: String(v), category: data.categories[kind][0].id });
       data[kind].push(e);
+      ids[kind].add(e.id);
       return e.id;
     };
 
@@ -151,7 +154,7 @@
         for (const kind of ['characters', 'places', 'tags']) {
           s[kind] = [...new Set((Array.isArray(s[kind]) ? s[kind] : []).map((v) => ensure(kind, v)))];
         }
-        s.noteIds = (Array.isArray(s.noteIds) ? s.noteIds : []).filter((id) => data.notes.some((n) => n.id === id));
+        s.noteIds = (Array.isArray(s.noteIds) ? s.noteIds : []).filter((id) => ids.notes.has(id));
         if (typeof s.notes === 'string') {
           if (s.notes.trim()) {
             const note = Object.assign(entityDefaults.notes(), {
@@ -159,6 +162,7 @@
               legacy: s.notes, category: data.categories.notes[0].id
             });
             data.notes.push(note);
+            ids.notes.add(note.id);
             s.noteIds.push(note.id);
           }
           delete s.notes;

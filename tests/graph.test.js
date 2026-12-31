@@ -5,6 +5,23 @@ const N = require('../src/renderer/names');
 const G = require('../src/renderer/graph/model');
 const L = require('../src/renderer/graph/layout');
 
+test('large overview is stable, separates disconnected nodes and supports dragging', () => {
+  const nodes = Array.from({ length: 16000 }, (_, i) => ({ key: 'n' + i }));
+  const edges = [{ a: 'n0', b: 'n15999' }, { a: 'n0', b: 'missing' }];
+  const layout = L.create(nodes, edges);
+  assert.ok(layout.overview && layout.settled());
+  assert.equal(new Set(nodes.map((_, i) => layout.x[i] + ',' + layout.y[i])).size, nodes.length);
+  assert.equal(layout.x[15999], layout.x[0] + 48);
+  layout.hold(0, 21, 37);
+  layout.hold(-1);
+  layout.reheat();
+  layout.tick();
+  assert.deepEqual([layout.x[0], layout.y[0]], [21, 37]);
+  assert.ok(layout.settled());
+  const local = L.create(nodes.slice(0, 2), [], layout.positions());
+  assert.ok(!local.overview && !local.settled());
+});
+
 const book = () => ({
   chapters: [{ id: 'c1', title: '', scenes: [{ id: 's1', title: 'Arrival', characters: ['a'], places: [], noteIds: ['n'], tags: ['t'] }] }],
   characters: [{ id: 'a', name: 'Ann Vale', tags: ['t'] }, { id: 'b', name: 'Bo' }],

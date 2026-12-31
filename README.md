@@ -257,12 +257,9 @@ The `.github/workflows/` and `build/` folders exist in the repository but are no
 To report a problem, [open an issue](https://github.com/kaisar149/enwriter/issues). Say which version you are running (`package.json`), what you did, and what you expected.
 
 Known limitations:
-- Version 0.8.3 has been run on Linux only. It has not been tried on Windows or macOS, and the close-without-saving dialog has not been seen on screen.
 - In the graph, a name shared by two characters or places draws no dashed line until it is clear who is meant.
-- Installers have not been built or run as part of writing this README.
 - The family tree canvas was exercised in Chromium with a stand-in for the main-process bridge, not in a full Electron run, so the PNG export's save dialog has not been seen working end to end.
 - Family tree auto-arrange is a heuristic. It avoids overlaps, but with many spouses, sibling links or cousin marriages some lines cross or arc over a row, and you may want to adjust by hand.
-- Version 0.8.5 has been run on Linux without a window manager only; full screen has not been tried on Windows or macOS.
 - Text edits are not part of store undo; the editor uses the browser's own text undo.
 - The private shelf is not encryption (see above).
 
