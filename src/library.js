@@ -12,6 +12,7 @@
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
+const { checked, checkedSync, checkTree, copyTree, unsafe, readFlags } = require('./book-paths');
 const snapshotsModule = require('./snapshots');
 const privateShelfModule = require('./private-shelf');
 const { inspectJson, inspectJsonSync, setAside } = require('./files');
@@ -251,7 +252,12 @@ function create({ app, dialog, shell, writeAtomic }) {
   }
   function hiddenLockedSync(id) {
     if (typeof id !== 'string' || ps.isUnlocked() || !(secret || lost)) return false;
-    const file = libFile(libraryRootSync());
+    const root = libraryRootSync();
+    try {
+      checkedSync(root, 'library.json');
+      checkedSync(root, 'library.json.bak');
+    } catch { return true; }
+    const file = libFile(root);
     const main = inspectJsonSync(file);
     const raw = main.data || inspectJsonSync(bakOf(file)).data;
     if (!raw) return main.status !== 'missing';   // cannot tell: hide it
@@ -327,11 +333,10 @@ function create({ app, dialog, shell, writeAtomic }) {
     if (!open) throw new Error('No book is open');
     return open;
   }
-  const bookJson = () => path.join(requireOpen().dir, 'book.json');
-  const filesDir = () => path.join(requireOpen().dir, 'Files');
+  const bookJson = () => checked(requireOpen().dir, 'book.json');
   const fileFor = (id) => {
     if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error('Invalid chapter id');
-    return path.join(filesDir(), id + '.html');
+    return checked(requireOpen().dir, 'Files', id + '.html');
   };
 
   // ---- writing history (0.8.3) ----------------------------------------------------------------
@@ -365,8 +370,18 @@ function create({ app, dialog, shell, writeAtomic }) {
     let entries = [];
     try { entries = await fs.readdir(root, { withFileTypes: true }); } catch { /* empty */ }
     for (const ent of entries) {
-      if (!ent.isDirectory() || !ent.name.toLowerCase().endsWith(EXT)) continue;
+      if (!ent.name.toLowerCase().endsWith(EXT)) continue;
+      if (ent.isSymbolicLink()) { unidentified++; continue; }
+      if (!ent.isDirectory()) continue;
       const dir = path.join(root, ent.name);
+      try {
+        for (const name of ['info.json', 'info.json.bak', 'cover.webp']) await checked(dir, 'Meta', name);
+        await checked(dir, 'book.json');
+      } catch (err) {
+        if (err.code !== 'UNSAFE_PATH') throw err;
+        unidentified++;
+        continue;
+      }
       const valid = (i) => i && typeof i.bookId === 'string' && ID_RE.test(i.bookId);
       const infoFile = path.join(dir, 'Meta', 'info.json');
       let info = await readJson(infoFile);
@@ -422,6 +437,8 @@ function create({ app, dialog, shell, writeAtomic }) {
   // without one, a private shelf fails closed: every book stays hidden until the shelf is unlocked.
   async function readLibrary(root) {
     loadSettingsSync();
+    await checked(root, 'library.json');
+    await checked(root, 'library.json.bak');
     const main = await inspectJson(libFile(root));
     let raw = main.data;
     let fromBak = false;
@@ -503,7 +520,7 @@ function create({ app, dialog, shell, writeAtomic }) {
     const books = await scanBooks(root);
     if ((reconcile(lib, books) || !existed) && canWrite(lib)) await writeLibrary(root, lib);
     if (books.unidentified) {
-      const note = `${books.unidentified} book folder(s) in your library could not be identified (damaged Meta/info.json). They were left as they are.`;
+      const note = `${books.unidentified} book folder(s) in your library have unreadable metadata or unsafe links. They were left as they are.`;
       if (!notices.includes(note)) notices.push(note);
     }
     // Only the renderer-facing library:get consumes the notice, so the internal call made by
@@ -588,7 +605,7 @@ function create({ app, dialog, shell, writeAtomic }) {
     const base = folderBase(title);
     for (let n = 1; n < 1000; n++) {
       const name = (n === 1 ? base : `${base} ${n}`) + EXT;
-      try { await fs.access(path.join(root, name)); } catch { return name; }
+      try { await fs.lstat(path.join(root, name)); } catch (err) { if (err.code === 'ENOENT') return name; throw err; }
     }
     return `${base} ${randomUUID().slice(0, 8)}${EXT}`;
   }
@@ -612,7 +629,8 @@ function create({ app, dialog, shell, writeAtomic }) {
     const dir = path.join(root, folder);
     if (!inside(root, dir)) throw new Error('Invalid book name');
     const id = randomUUID();
-    await fs.mkdir(path.join(dir, 'Files'), { recursive: true });
+    await fs.mkdir(dir);
+    await fs.mkdir(path.join(dir, 'Files'));
     await fs.mkdir(path.join(dir, 'Meta'), { recursive: true });
     const { first, index } = newBookData(clean);
     await writeAtomic(path.join(dir, 'Files', first.id + '.html'), '');
@@ -675,6 +693,7 @@ function create({ app, dialog, shell, writeAtomic }) {
 
   async function renameBook(id, title) {
     const { root, book } = await findBook(id);
+    await checkTree(book.dir);
     if (book.newerFormat) throw new Error('This book needs a newer enWriter. Nothing was changed.');
     const clean = String(title || '').trim().slice(0, 200);
     if (!clean) throw new Error('A book needs a title');
@@ -738,6 +757,7 @@ function create({ app, dialog, shell, writeAtomic }) {
 
   async function openBook(id) {
     const { book } = await findBook(id, { allowOpen: true });
+    await checkTree(book.dir);
     const info = await readJson(path.join(book.dir, 'Meta', 'info.json'));
     checkVersion(info, book.folder);
     // A restore that was interrupted (crash, power cut) is finished before anything is read.
@@ -769,6 +789,8 @@ function create({ app, dialog, shell, writeAtomic }) {
       if (opened.recovery) throw new Error(problemText);
     }
     const { dir } = requireOpen();
+    await checked(dir, 'Files');
+    await checked(dir, 'book.json');
     await fs.mkdir(path.join(dir, 'Files'), { recursive: true });
     const data = await readJson(path.join(dir, 'book.json'));
     if (data) { checkVersion(data, 'This book'); await logged((h) => h.start(data, data.title)); return data; }
@@ -784,13 +806,14 @@ function create({ app, dialog, shell, writeAtomic }) {
   // no text file that still exists is overwritten: a snapshot only fills in what is missing.
   async function recoverBook(id, choice) {
     const { book } = await findBook(id);
+    await checkTree(book.dir);
     if (!(await bookProblem(book.dir))) return true;
     const target = path.join(book.dir, 'book.json');
     let index;
     let from = null;
     if (choice && typeof choice.snapshot === 'string' && ID_RE.test(choice.snapshot)) {
       from = path.join(book.dir, 'Snapshots', choice.snapshot);
-      index = await readJson(path.join(from, 'book.json'));
+      index = await readJson(await checked(from, 'book.json'));
       if (!index) throw new Error('That snapshot is damaged or missing. Nothing was changed.');
       checkVersion(index, 'That snapshot');
     } else if (choice && choice.blank === true) {
@@ -799,7 +822,7 @@ function create({ app, dialog, shell, writeAtomic }) {
     await fs.mkdir(path.join(book.dir, 'Files'), { recursive: true });
     if (from) {
       for (const name of await fs.readdir(path.join(from, 'Files')).catch(() => [])) {
-        try { await fs.copyFile(path.join(from, 'Files', name), path.join(book.dir, 'Files', name), require('node:fs').constants.COPYFILE_EXCL); }
+        try { await fs.copyFile(await checked(from, 'Files', name), path.join(book.dir, 'Files', name), require('node:fs').constants.COPYFILE_EXCL); }
         catch (err) { if (err.code !== 'EEXIST') throw err; }
       }
     } else await writeAtomic(path.join(book.dir, 'Files', index.chapters[0].id + '.html'), '');
@@ -812,7 +835,7 @@ function create({ app, dialog, shell, writeAtomic }) {
   async function writeIndex(index) {
     if (!index || typeof index !== 'object') throw new Error('Invalid book data');
     if (writesPaused()) return false;
-    const file = bookJson();
+    const file = await bookJson();
     await logged((h) => h.index(index));
     return writeAtomic(file, JSON.stringify(index, null, 2));
   }
@@ -825,16 +848,18 @@ function create({ app, dialog, shell, writeAtomic }) {
     try { hasOld = (await fs.stat(old)).isDirectory(); } catch { /* nothing to migrate */ }
     const books = await scanBooks(root);
     if (hasOld && !books.length) {
+      await checkTree(old);
       try {
         const index = await readJson(path.join(old, 'index.json'));
         if (index) {
           const title = (index.title && String(index.title).trim()) || 'Untitled Novel';
           const folder = await uniqueFolder(root, title);
           const dir = path.join(root, folder);
-          await fs.mkdir(path.join(dir, 'Meta'), { recursive: true });
+          await fs.mkdir(dir);
+          await fs.mkdir(path.join(dir, 'Meta'));
           // Copy, never move: the original stays as a backup.
-          try { await fs.cp(path.join(old, 'chapters'), path.join(dir, 'Files'), { recursive: true }); }
-          catch { await fs.mkdir(path.join(dir, 'Files'), { recursive: true }); }
+          try { await copyTree(path.join(old, 'chapters'), path.join(dir, 'Files')); }
+          catch (err) { if (err.code !== 'ENOENT') throw err; await fs.mkdir(path.join(dir, 'Files')); }
           await writeAtomic(path.join(dir, 'book.json'), JSON.stringify(index, null, 2));
           await writeInfo(dir, randomUUID());
           migrationNotice = `Your book “${title}” now lives in your library at ${root}. The original was left untouched.`;
@@ -855,13 +880,14 @@ function create({ app, dialog, shell, writeAtomic }) {
   let relocating = false;
 
   // Every file's relative path and size, so a copy can be compared with its source.
-  // Anything that is not a plain file or folder (links, sockets) is ignored on both sides.
+  // Reject entries that cannot be compared as ordinary files or directories.
   async function listTree(dir, base = dir, out = new Map()) {
     for (const ent of await fs.readdir(dir, { withFileTypes: true })) {
       const p = path.join(dir, ent.name);
       const rel = path.relative(base, p);
       if (ent.isDirectory()) { out.set(rel + path.sep, 0); await listTree(p, base, out); }
       else if (ent.isFile()) out.set(rel, (await fs.stat(p)).size);
+      else throw unsafe();
     }
     return out;
   }
@@ -876,7 +902,6 @@ function create({ app, dialog, shell, writeAtomic }) {
     return true;
   }
 
-  const realOr = async (p) => { try { return await fs.realpath(p); } catch { return path.resolve(p); } };
 
   // Looks at the folder the person picked and refuses the ones that can never work.
   async function checkFolder() {
@@ -885,25 +910,28 @@ function create({ app, dialog, shell, writeAtomic }) {
     let st = null;
     try { st = await fs.stat(p); } catch { /* handled below */ }
     if (!st || !st.isDirectory()) throw new Error('That folder cannot be read. Choose another one.');
-    const real = await realOr(p);
+    await checked(p);
+    const real = await fs.realpath(p);
     // A library cannot live inside a book: walk up through every parent.
     const hiddenHere = hiddenIn((await readLibrary(await libraryRoot())).lib);
     for (let d = real, prev = ''; d !== prev; prev = d, d = path.dirname(d)) {
-      const info = await readJson(path.join(d, 'Meta', 'info.json'));
+      const info = await readJson(await checked(d, 'Meta', 'info.json'));
       if (d.toLowerCase().endsWith(EXT) || (info && typeof info.bookId === 'string')) {
         // A hidden book is not named while the shelf is locked.
         const secretBook = info && !ps.isUnlocked() && hiddenHere.has(info.bookId);
         throw new Error('That folder is inside a book' + (secretBook ? '' : ' (' + path.basename(d) + ')') + '. Choose a folder outside any .mwt book.');
       }
     }
-    const current = await realOr(await libraryRoot());
+    const current = await fs.realpath(await libraryRoot());
     const same = process.platform === 'linux' ? real === current : real.toLowerCase() === current.toLowerCase();
     if (same) throw new Error('That is already your library folder. Choose a different one.');
     // Probe for write access with a real file: permission bits do not tell the whole story.
     const probe = path.join(p, '.enwriter-write-test-' + randomUUID().slice(0, 8));
-    try { await fs.writeFile(probe, ''); await fs.rm(probe, { force: true }); }
+    try { await fs.writeFile(probe, '', { flag: 'wx' }); await fs.rm(probe, { force: true }); }
     catch { throw new Error('enWriter cannot write to that folder (it may be read-only). Choose a folder you can save to.'); }
     const entries = (await fs.readdir(p)).filter((n) => !n.startsWith('.'));
+    await checked(p, 'library.json');
+    await checked(p, 'library.json.bak');
     const theirMain = await inspectJson(libFile(p));
     const raw = theirMain.data || (await inspectJson(bakOf(libFile(p)))).data;
     if (!raw && theirMain.status !== 'missing') throw new Error('That folder has a library.json that cannot be read. Nothing was changed.');
@@ -964,9 +992,13 @@ function create({ app, dialog, shell, writeAtomic }) {
         for (const b of books) {
           const folder = await uniqueFolder(dest, b.folder.slice(0, -EXT.length));
           const to = path.join(dest, folder);
-          made.push(to);
           let ok = false;
-          try { await fs.cp(b.dir, to, { recursive: true, errorOnExist: true }); ok = await verifyCopy(b.dir, to, b.newerFormat); } catch { ok = false; }
+          try {
+            await fs.mkdir(to);
+            made.push(to);
+            await copyTree(b.dir, to, { reserved: true });
+            ok = await verifyCopy(b.dir, to, b.newerFormat);
+          } catch { ok = false; }
           if (!ok) {
             await rollback();
             throw new Error(nm(b) + ' could not be copied and checked. Nothing was moved and all your books are still where they were.');
@@ -1051,12 +1083,12 @@ function create({ app, dialog, shell, writeAtomic }) {
   async function historyData() {
     const { dir } = requireOpen();
     const all = await history().read();
-    const index = (await readJson(bookJson())) || {};
+    const index = (await readJson(await bookJson())) || {};
     for (const ch of Array.isArray(index.chapters) ? index.chapters : []) {
       for (const sc of Array.isArray(ch.scenes) ? ch.scenes : []) {
         if (!sc || !ID_RE.test(sc.id)) continue;
         let text = '';
-        try { text = textOfHtml(await fs.readFile(path.join(dir, 'Files', sc.id + '.html'), 'utf8')); } catch (err) { if (err.code !== 'ENOENT') continue; }
+        try { text = textOfHtml(await fs.readFile(await checked(dir, 'Files', sc.id + '.html'), 'utf8')); } catch (err) { if (err.code !== 'ENOENT') continue; }
         if (all.records.length && text !== (all.texts.get(sc.id) || '')) all.problems.push({ seq: all.head.seq, text: `The scene “${String(sc.title || 'Untitled scene')}” no longer matches the log (changed outside enWriter since it was opened).` });
       }
     }
@@ -1085,7 +1117,7 @@ function create({ app, dialog, shell, writeAtomic }) {
       const note = (index.notes || []).find((n) => n.id === id);
       if (!note) continue;
       let text = '';
-      try { text = textOfHtml(await fs.readFile(path.join(dir, 'Files', id + '.html'), 'utf8')); } catch { /* no body */ }
+      try { text = textOfHtml(await fs.readFile(await checked(dir, 'Files', id + '.html'), 'utf8')); } catch { /* no body */ }
       appendix.push({ title: 'Note: ' + (note.name || 'Untitled'), text: text || String(note.legacy || '') });
     }
     const title = String(index.title || 'Untitled Novel');
@@ -1105,7 +1137,7 @@ function create({ app, dialog, shell, writeAtomic }) {
     h('index:write', writeIndex);
     h('chapter:read', async (id) => {
       // A missing file is an empty scene. Any other failure must reach the renderer, or autosave would blank it.
-      try { return await fs.readFile(fileFor(id), 'utf8'); } catch (err) {
+      try { return await fs.readFile(await fileFor(id), { encoding: 'utf8', flag: readFlags }); } catch (err) {
         if (err.code === 'ENOENT') return '';
         throw new Error('That text could not be read, so it was left as it is.');
       }
@@ -1113,7 +1145,7 @@ function create({ app, dialog, shell, writeAtomic }) {
     h('chapter:write', async (id, html, bursts, src) => {
       if (typeof html !== 'string') throw new Error('Invalid content');
       if (writesPaused()) return false;
-      const file = fileFor(id);
+      const file = await fileFor(id);
       // History first: an interrupted save is then recognised, not mistaken for tampering.
       const ok = await logged((log) => log.write(id, html, bursts, typeof src === 'string' ? src : null));
       await writeAtomic(file, html);
@@ -1124,13 +1156,13 @@ function create({ app, dialog, shell, writeAtomic }) {
     h('chapter:create', async () => {
       const id = randomUUID();
       if (writesPaused()) return id;
-      await writeAtomic(fileFor(id), '');
+      await writeAtomic(await fileFor(id), '');
       return id;
     });
-    h('chapter:delete', (id) => (writesPaused() ? false : fs.rm(fileFor(id), { force: true })));
+    h('chapter:delete', async (id) => (writesPaused() ? false : fs.rm(await fileFor(id), { force: true })));
     snaps.register((name, fn) => h(name, name !== 'snapshot:restore' ? fn : async (...args) => {
       const result = await fn(...args);
-      const index = await readJson(bookJson());
+      const index = await readJson(await bookJson());
       if (index) await logged((log) => log.sync(index, 'restore'));
       return result;
     }));

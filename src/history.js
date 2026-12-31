@@ -16,6 +16,7 @@ const zlib = require('node:zlib');
 const { promisify } = require('node:util');
 const { createHash, randomBytes } = require('node:crypto');
 const T = require('./renderer/history/text');
+const { checked } = require('./book-paths');
 const { writeAtomic, inspectJson } = require('./files');
 
 const gzip = promisify(zlib.gzip), gunzip = promisify(zlib.gunzip);
@@ -100,6 +101,7 @@ function structChanges(before, after, seen) {
 }
 
 async function segments(dir) {
+  await checked(path.dirname(dir), 'History');
   let names = [];
   try { names = await fs.readdir(dir); } catch (err) { if (err.code !== 'ENOENT') throw err; }
   const byFirst = new Map();
@@ -110,7 +112,7 @@ async function segments(dir) {
   return [...byFirst].sort().map(([first, name]) => ({ first: Number(first), name, gz: name.endsWith('.gz') }));
 }
 async function segmentText(dir, s) {
-  const buf = await fs.readFile(path.join(dir, s.name));
+  const buf = await fs.readFile(await checked(path.dirname(dir), 'History', s.name));
   return (s.gz ? await gunzip(buf) : buf).toString('utf8');
 }
 const parseLine = (line) => {
@@ -151,14 +153,14 @@ async function readAll(bookDir) {
       records.push({ seq: r.seq, prev: r.prev, hash: r.hash, salt: r.salt, raw: r.body, body });
     }
   }
-  const head = (await inspectJson(path.join(dir, 'head.json'))).data;
+  const head = (await inspectJson(await checked(bookDir, 'History', 'head.json'))).data;
   if (records.length && (!head || head.seq !== seq || head.hash !== prev)) problems.push({ seq, text: 'The end of the log does not match its head record.' });
   return { records, problems, head: { seq, hash: prev }, texts };
 }
 
 function open(bookDir) {
   const dir = path.join(bookDir, 'History');
-  const file = (n) => path.join(dir, n);
+  const file = (n) => checked(bookDir, 'History', n);
   let st = null;           // { seq, hash, docs: Map(id -> { t, p }), struct, seen: Set }
   let segment = null;      // { name, bytes } of the plain segment being appended to
   let cachedSeq = 0;
@@ -169,7 +171,8 @@ function open(bookDir) {
   const serial = (fn) => { const run = chain.catch(() => {}).then(fn); chain = run.catch(() => {}); return run; };
 
   const readFileText = async (id) => {
-    try { return T.textOfHtml(await fs.readFile(path.join(bookDir, 'Files', id + '.html'), 'utf8')); } catch (err) { return err.code === 'ENOENT' ? '' : null; }
+    if (typeof id !== 'string' || !/^[\w-]+$/.test(id)) return null;
+    try { return T.textOfHtml(await fs.readFile(await checked(bookDir, 'Files', id + '.html'), 'utf8')); } catch (err) { return err.code === 'ENOENT' ? '' : null; }
   };
 
   function reduce(body) {
@@ -184,7 +187,7 @@ function open(bookDir) {
 
   async function append(bodies) {
     if (!bodies.length) return;
-    await fs.mkdir(dir, { recursive: true });
+    await fs.mkdir(await checked(bookDir, 'History'), { recursive: true });
     const at = Date.now();
     let { seq, hash } = st;
     const made = [];
@@ -197,15 +200,16 @@ function open(bookDir) {
       return JSON.stringify({ seq, prev, hash, salt, body }) + '\n';
     }).join('');
     if (!segment) segment = { name: String(st.seq + 1).padStart(12, '0') + '.jsonl', bytes: 0 };
-    const h = await fs.open(file(segment.name), 'a');
+    const flags = require('node:fs').constants;
+    const h = await fs.open(await file(segment.name), flags.O_APPEND | flags.O_CREAT | flags.O_WRONLY | (flags.O_NOFOLLOW || 0));
     try { await h.writeFile(lines, 'utf8'); await h.sync(); } finally { await h.close(); }
     made.forEach(reduce);
     st.seq = seq; st.hash = hash;
     segment.bytes += Buffer.byteLength(lines);
-    await writeAtomic(file('head.json'), JSON.stringify({ seq, hash }));
+    await writeAtomic(await file('head.json'), JSON.stringify({ seq, hash }));
     if (segment.bytes >= SEGMENT_BYTES) {
-      await writeAtomic(file(segment.name + '.gz'), await gzip(await fs.readFile(file(segment.name))));
-      await fs.rm(file(segment.name), { force: true });
+      await writeAtomic(await file(segment.name + '.gz'), await gzip(await fs.readFile(await file(segment.name))));
+      await fs.rm(await file(segment.name), { force: true });
       segment = null;
     }
     if (st.seq - cachedSeq >= CACHE_EVERY) await saveCache();
@@ -213,7 +217,7 @@ function open(bookDir) {
 
   async function saveCache() {
     if (!st || st.seq === cachedSeq) return;
-    await writeAtomic(file('state.json'), JSON.stringify({ seq: st.seq, hash: st.hash, docs: [...st.docs], struct: st.struct, seen: [...st.seen] }));
+    await writeAtomic(await file('state.json'), JSON.stringify({ seq: st.seq, hash: st.hash, docs: [...st.docs], struct: st.struct, seen: [...st.seen] }));
     cachedSeq = st.seq;
   }
 
@@ -223,7 +227,7 @@ function open(bookDir) {
   async function load() {
     if (st) return;
     const list = await segments(dir);
-    const cache = (await inspectJson(file('state.json'))).data;
+    const cache = (await inspectJson(await file('state.json'))).data;
     const fresh = () => ({ seq: 0, hash: ZERO, docs: new Map(), struct: [], seen: new Set() });
     const replay = async (from) => {
       st = from ? { seq: from.seq, hash: from.hash, docs: new Map(from.docs), struct: from.struct, seen: new Set(from.seen) } : fresh();
@@ -247,10 +251,10 @@ function open(bookDir) {
     if (last && !last.gz) {
       const text = await segmentText(dir, last);
       // A half-written last line (power cut) was never acknowledged; end it so new lines stay whole.
-      if (text && !text.endsWith('\n')) await fs.appendFile(file(last.name), '\n');
+      if (text && !text.endsWith('\n')) await fs.appendFile(await file(last.name), '\n');
       segment = { name: last.name, bytes: Buffer.byteLength(text) };
     }
-    const head = (await inspectJson(file('head.json'))).data;
+    const head = (await inspectJson(await file('head.json'))).data;
     if (head && head.seq > st.seq) await append([{ type: 'gap', expected: head.seq, expectedHash: str(head.hash) }]);
   }
 

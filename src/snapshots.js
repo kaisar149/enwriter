@@ -12,6 +12,7 @@
 
 const path = require('node:path');
 const fs = require('node:fs/promises');
+const { checked, checkTree, copyTree, unsafe } = require('./book-paths');
 const crypto = require('node:crypto');
 
 const ID_RE = /^[\w-]+$/;
@@ -48,14 +49,15 @@ async function listParts(dir) {
   const out = [];
   const walk = async (d, rel) => {
     let ents = [];
-    try { ents = await fs.readdir(d, { withFileTypes: true }); } catch { return; }
+    try { ents = await fs.readdir(d, { withFileTypes: true }); } catch (err) { if (err.code === 'ENOENT') return; throw err; }
     ents.sort((a, b) => (a.name < b.name ? -1 : 1));
     for (const e of ents) {
+      if (!e.isFile() && !e.isDirectory()) throw unsafe();
       if (e.name.startsWith('.') || e.name.endsWith('.tmp')) continue;
-      if (e.isFile()) out.push({ rel: rel + e.name, file: path.join(d, e.name) });
+      if (e.isFile()) out.push({ rel: rel + e.name, file: await checked(d, e.name) });
     }
   };
-  await walk(path.join(dir, 'Files'), 'Files/');
+  await walk(await checked(dir, 'Files'), 'Files/');
   return out;
 }
 
@@ -63,6 +65,7 @@ async function listParts(dir) {
 // a copy changes times without changing the book, and this way "nothing changed" is exactly true.)
 // Files are read one at a time so the main process stays responsive.
 async function fingerprint(dir) {
+  await checked(dir, 'book.json');
   const h = crypto.createHash('sha1');
   let bytes = 0;
   let book;
@@ -89,7 +92,12 @@ function create({ getDir, shell, writeAtomic, checkVersion }) {
   // One snapshot operation at a time per process: create, restore, remove and rename all touch the same folders.
   let chain = Promise.resolve();
   const serial = (fn) => {
-    const run = chain.catch(() => {}).then(fn);
+    const run = chain.catch(() => {}).then(async () => {
+      const dir = getDir();
+      await checkTree(dir);
+      if (dir !== getDir()) throw new Error('The open book changed.');
+      return fn();
+    });
     chain = run;
     return run;
   };
@@ -120,6 +128,7 @@ function create({ getDir, shell, writeAtomic, checkVersion }) {
     try { ents = await fs.readdir(snapRoot(), { withFileTypes: true }); } catch { return items; }
     for (const e of ents) {
       if (!e.isDirectory() || e.name.startsWith('.') || !ID_RE.test(e.name)) continue;
+      await checked(getDir(), SNAP, e.name, 'snapshot.json');
       const m = await readMeta(path.join(snapRoot(), e.name));
       if (m && m.id === e.name) items.push(m);
     }
@@ -150,13 +159,15 @@ function create({ getDir, shell, writeAtomic, checkVersion }) {
   // Copies the open book into a new snapshot. Not queued itself: callers hold the turn (createSnapshot, restoreSnapshot).
   async function copyBook(opts, keep) {
     const dir = getDir();
+    await checked(dir, 'book.json');
     const kind = opts.kind === 'auto' ? 'auto' : 'manual';
     const id = crypto.randomUUID();
     const root = snapRoot();
     const tmp = path.join(root, '.tmp-' + id);
     await fs.mkdir(root, { recursive: true });
+    await fs.mkdir(tmp);
     try {
-      await fs.mkdir(path.join(tmp, 'Files'), { recursive: true });
+      await fs.mkdir(path.join(tmp, 'Files'));
       for (const p of await listParts(dir)) await fs.copyFile(p.file, path.join(tmp, p.rel)).catch((e) => { if (e.code !== 'ENOENT') throw e; });
       await fs.copyFile(path.join(dir, 'book.json'), path.join(tmp, 'book.json'));
       const copy = await fingerprint(tmp);
@@ -217,10 +228,6 @@ function create({ getDir, shell, writeAtomic, checkVersion }) {
     return false;
   }
 
-  async function copyDir(from, to) {
-    await fs.cp(from, to, { recursive: true, errorOnExist: true, preserveTimestamps: true });
-  }
-
   function restoreSnapshot(id) {
     return serial(async () => {
       const dir = getDir();
@@ -242,7 +249,7 @@ function create({ getDir, shell, writeAtomic, checkVersion }) {
       try {
         await rmQuiet(R);
         await fs.mkdir(staging, { recursive: true });
-        await copyDir(path.join(from, 'Files'), path.join(staging, 'Files'));
+        await copyTree(path.join(from, 'Files'), path.join(staging, 'Files'));
         await fs.copyFile(path.join(from, 'book.json'), path.join(staging, 'book.json'));
         const check = await fingerprint(staging);
         if (check.hash !== meta.fingerprint) throw new Error('The copy of that snapshot did not check out. Nothing was changed.');
@@ -292,6 +299,7 @@ function create({ getDir, shell, writeAtomic, checkVersion }) {
 
   // The titles and word counts inside a snapshot, so the writer can see what is in it before restoring.
   async function outline(id) {
+    await checked(getDir(), SNAP, id, 'book.json');
     const book = await readJson(path.join(snapDir(id), 'book.json'));
     if (!book) throw new Error('That snapshot is damaged or missing.');
     const arr = (v) => (Array.isArray(v) ? v : []);
@@ -307,6 +315,7 @@ function create({ getDir, shell, writeAtomic, checkVersion }) {
 
   // Housekeeping for one book folder: leftover temp folders, and deleted snapshots older than a week go to the OS trash.
   async function sweep(dir) {
+    await checked(dir, SNAP, REMOVED);
     const root = path.join(dir, SNAP);
     let ents = [];
     try { ents = await fs.readdir(root, { withFileTypes: true }); } catch { return; }
@@ -318,7 +327,7 @@ function create({ getDir, shell, writeAtomic, checkVersion }) {
     for (const e of gone) {
       if (!e.isDirectory()) continue;
       const p = path.join(rroot, e.name);
-      const m = await readJson(path.join(p, 'snapshot.json'));
+      const m = await readJson(await checked(dir, SNAP, REMOVED, e.name, 'snapshot.json'));
       let when = m && Number(m.removedAt);
       if (!Number.isFinite(when)) { try { when = (await fs.stat(p)).mtimeMs; } catch { continue; } }
       if (when < limit) { try { await shell.trashItem(p); } catch { /* no trash available: it stays and is tried again */ } }

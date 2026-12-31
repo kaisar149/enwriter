@@ -105,6 +105,8 @@ Actions with no default shortcut, such as the View menu items for family trees, 
 
 Writes to these files are atomic (a temporary file is written and synced, then renamed). A damaged or unreadable book, library or settings file is never overwritten with a blank one; the app offers recovery. If a save fails, the text is kept, the save is retried, and closing asks first.
 
+Keep each `.mwt` package self-contained. Symbolic links and directory junctions can prevent a book from opening, copying or restoring. If a book is flagged, preserve the original and recover from a trusted copy containing ordinary files and folders.
+
 **Backing up:** close the app and copy the library folder. A single `.mwt` folder is one book. Copy `settings.json` as well if you want your preferences and shortcuts.
 
 **Privacy:** enWriter's own code makes no network requests, and the page's Content Security Policy allows only local resources. On Windows and Linux, Electron's spell checker may download a dictionary the first time a language is used; that is Chromium's download, not the app's. macOS uses the system spell checker.
