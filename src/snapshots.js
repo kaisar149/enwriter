@@ -65,17 +65,15 @@ async function listParts(dir) {
 // A hash of book.json plus the content of every body file. (Content, not modification times: a restore or
 // a copy changes times without changing the book, and this way "nothing changed" is exactly true.)
 // Files are read one at a time so the main process stays responsive.
-async function fingerprint(dir) {
+async function fingerprint(dir, filesRoot = dir) {
   await checked(dir, 'book.json');
   const h = crypto.createHash('sha1');
   let bytes = 0;
-  let book;
-  try { book = await fs.readFile(path.join(dir, 'book.json')); } catch { book = Buffer.alloc(0); }
+  const book = await fs.readFile(path.join(dir, 'book.json'));
   h.update('book.json\0').update(book);
   bytes += book.length;
-  for (const p of await listParts(dir)) {
-    let buf;
-    try { buf = await fs.readFile(p.file); } catch { continue; }   // removed while we were reading: the next check sees it
+  for (const p of await listParts(filesRoot)) {
+    const buf = await fs.readFile(p.file);
     h.update('\0' + p.rel + '\0').update(buf);
     bytes += buf.length;
   }
@@ -211,18 +209,27 @@ function create({ getDir, shell, writeAtomic }) {
     const staging = path.join(R, 'staging');
     const old = path.join(R, 'old');
     // After a crash the index may already have moved into the live package.
-    const staged = path.join(staging, 'book.json');
-    validateBook(await readJson(await exists(staged) ? staged : path.join(dir, 'book.json')));
+    const indexRoot = await exists(path.join(staging, 'book.json')) ? staging : dir;
+    const filesRoot = await exists(path.join(staging, 'Files')) ? staging : dir;
+    validateBook(await readJson(path.join(indexRoot, 'book.json')));
+    const pending = await readJson(path.join(R, 'pending.json'));
+    const meta = typeof pending?.id === 'string' && ID_RE.test(pending.id)
+      ? await readMeta(path.join(dir, SNAP, pending.id)) : null;
+    if (!meta || meta.id !== pending.id || !(await exists(path.join(filesRoot, 'Files'))) ||
+        (await fingerprint(indexRoot, filesRoot)).hash !== meta.fingerprint) {
+      throw new Error('Interrupted restore could not be verified. The recovery files were preserved.');
+    }
     await fs.mkdir(old, { recursive: true });
     for (const name of SWAP) {
       const s = path.join(staging, name), cur = path.join(dir, name), o = path.join(old, name);
       if (!(await exists(s))) continue;   // already moved in
       if (await exists(cur)) {
         if (!(await exists(o))) await fs.rename(cur, o);
-        else await rmQuiet(cur);          // cannot happen in order; never leave two copies in the way
+        else throw new Error('Conflicting recovery files found. Both copies were preserved.');
       }
       await fs.rename(s, cur);
     }
+    if ((await fingerprint(dir)).hash !== meta.fingerprint) throw new Error('Restored files failed verification. Recovery files were preserved.');
     await rmQuiet(R);
   }
 

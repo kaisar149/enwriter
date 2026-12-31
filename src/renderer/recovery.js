@@ -37,6 +37,7 @@
     }
     const actions = el('div', 'recovery-actions');
     actions.append(
+      button('Browse backups', () => { done(); emw.settings.open('backups'); }),
       button('Show in folder', () => window.api.revealBook(info.id)),
       button('Start blank', () => run({ blank: true })),
       button('Cancel', done, 'primary'));

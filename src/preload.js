@@ -1,6 +1,14 @@
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
+  backupStatus: () => ipcRenderer.invoke('backup:status'),
+  backupConfigure: (opts) => ipcRenderer.invoke('backup:configure', opts),
+  backupChoose: () => ipcRenderer.invoke('backup:choose'),
+  backupLocal: () => ipcRenderer.invoke('backup:local'),
+  backupCreate: () => ipcRenderer.invoke('backup:create'),
+  backupVerify: (id) => ipcRenderer.invoke('backup:verify', id),
+  backupRestore: (id) => ipcRenderer.invoke('backup:restore', id),
+  onBackupWarning: (fn) => ipcRenderer.on('backup:warning', (_e, message) => fn(message)),
   loadNovel: () => ipcRenderer.invoke('novel:load'),
   writeIndex: (index) => ipcRenderer.invoke('index:write', index),
   readChapter: (id) => ipcRenderer.invoke('chapter:read', id),

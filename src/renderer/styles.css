@@ -813,6 +813,14 @@ html[data-motion="reduce"] *, html[data-motion="reduce"] *::before, html[data-mo
 .st-libbox button, .lc-opt { border: 1px solid var(--border-strong); border-radius: 4px; }
 .st-libbox button { padding: 6px 14px; }
 .st-libbox button:hover { background: var(--hover); }
+.backup-settings > div { width: 100%; }
+.backup-settings .st-inline { flex-wrap: wrap; }
+.backup-settings label { margin-bottom: 16px; }
+.backup-settings .st-hint { margin: 0; }
+.backup-settings [role=status]:empty { display: none; }
+.backup-settings button:disabled { opacity: .55; }
+.backup-item { display: grid; gap: 6px; justify-items: start; padding: 14px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.backup-item strong { font-weight: 600; }
 dialog.lib-choice { width: min(520px, 92vw); }
 .lc-body h3 { margin: 0 0 10px; font: 600 16px var(--serif); }
 .lc-body p { margin: 0 0 10px; }

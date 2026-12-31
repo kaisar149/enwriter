@@ -111,7 +111,17 @@ Invalid book structures open the recovery dialog. Recovery offers compatible sna
 
 Keep each `.mwt` package self-contained. Symbolic links and directory junctions can prevent a book from opening, copying or restoring. If a book is flagged, preserve the original and recover from a trusted copy containing ordinary files and folders.
 
-**Backing up:** close the app and copy the library folder. A single `.mwt` folder is one book. Copy `settings.json` as well if you want your preferences and shortcuts.
+### Automatic backups and recovery
+
+Open **Settings → Backups** to change the schedule, choose a destination or back up the open book immediately. Automatic backups start enabled. The app checks once a minute and backs up a changed open book after 15 minutes by default. It also checks at session end, before a schema upgrade, book deletion, snapshot restore and bulk edits that request automatic snapshots. Unchanged copies can be reused. Manual backups work with scheduling disabled.
+
+Each copy contains a complete book package, including history, covers, pictures and snapshots. The default folder is `Backups` under Electron's user data directory. Choose a separate drive for protection against disk failure. The app uses an `enWriter Backups` folder there. Changing destinations leaves earlier copies in place. Select their folder again to browse them. An unavailable drive leaves local manuscript saves working.
+
+The retention setting defaults to 10 verified copies per book, including manual copies. After a new backup, excess verified copies created by this installation in the current destination move to the OS trash. Damaged or unrecognized folders are left alone. The app compares file names and content using SHA-256 before publishing and again during recovery. These checks detect corruption and do not authenticate a backup from an unfamiliar source.
+
+Use **Verify and preview → Restore as a new book** to recover a separate copy on Home. The original book is unchanged. If a book cannot open, choose **Browse backups** in its recovery dialog. Locked private books are hidden in the backup list, but backup files are readable on disk. Protect the destination accordingly.
+
+Backups cover individual books. To also keep shelf organization, close the app and copy the entire library folder. Copy `settings.json` for preferences and shortcuts and `backup-settings.json` for the backup configuration.
 
 **Privacy:** enWriter's own code makes no network requests, and the page's Content Security Policy allows only local resources. On Windows and Linux, Electron's spell checker may download a dictionary the first time a language is used; that is Chromium's download, not the app's. macOS uses the system spell checker.
 

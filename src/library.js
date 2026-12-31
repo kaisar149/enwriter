@@ -14,6 +14,7 @@ const fs = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
 const { checked, checkedSync, checkTree, copyTree, unsafe, readFlags } = require('./book-paths');
 const snapshotsModule = require('./snapshots');
+const backupModule = require('./backups');
 const privateShelfModule = require('./private-shelf');
 const { inspectJson, inspectJsonSync, setAside } = require('./files');
 const historyModule = require('./history');
@@ -61,7 +62,7 @@ function sanitiseWords(list) {
   return out;
 }
 
-function create({ app, dialog, shell, writeAtomic }) {
+function create({ app, dialog, shell, writeAtomic, onBackupWarning = () => {} }) {
   // ---- settings.json -------------------------------------------------------------------------
   // Lives in userData, never in the library: the library's own location is a setting.
   // DEFAULTS is mirrored in renderer/settings.js; saved values are merged over it, so a setting
@@ -367,6 +368,71 @@ function create({ app, dialog, shell, writeAtomic }) {
   // While a restore swaps the files, writes from the renderer are dropped rather than landing mid-swap.
   const writesPaused = () => snaps.isRestoring();
 
+  const backups = backupModule.create({
+    userData: app.getPath('userData'), libraryRoot, shell, dialog, writeAtomic,
+    warn: onBackupWarning, publish: restoreCopy,
+    visibility: async () => {
+      const { lib } = await readLibrary(await libraryRoot());
+      const hidden = hiddenIn(lib);
+      return (id) => ({ private: hidden.has(id), locked: lib.hideAll || (hidden.has(id) && !ps.isUnlocked()),
+        shelfLocked: !!(secret || lost) && !ps.isUnlocked() });
+    }
+  });
+
+  // The manifest describes a complete package. Publish a separate identity only
+  // after verifying the staged bytes, so a crash never displaces the live book.
+  async function restoreCopy(source, manifest, hidden) {
+    const root = await libraryRoot();
+    if (relocating || !canWrite((await readLibrary(root)).lib)) throw new Error('The library is unavailable.');
+    const id = randomUUID();
+    const stage = path.join(root, '.recover-' + id);
+    const title = (manifest.title.slice(0, 180) || 'Untitled') + ' (recovered)';
+    await fs.mkdir(stage);
+    try {
+      await copyTree(source, stage, { reserved: true });
+      if ((await backupModule.inventory(stage)).digest !== manifest.digest) throw new Error('The recovered copy did not pass verification.');
+      const index = await readJson(path.join(stage, 'book.json'));
+      validateBook(index);
+      index.title = title;
+      await writeAtomic(path.join(stage, 'book.json'), encodeBook(index));
+      await writeInfo(stage, id);
+      const { lib } = await readLibrary(root);
+      if (relocating || root !== await libraryRoot() || !canWrite(lib) || isHiddenNow(lib, manifest.bookId)) throw new Error('The library changed. Retry recovery.');
+      if ((hidden || hiddenIn(lib).has(manifest.bookId)) && lib.privateShelf) {
+        if (!ps.isUnlocked()) throw new Error('Unlock the private shelf first.');
+        lib.privateShelf.books.push(id);
+        await writeLibrary(root, lib);
+      }
+      await fs.rename(stage, path.join(root, await uniqueFolder(root, title)));
+      return { id, title };
+    } catch (err) {
+      await fs.rm(stage, { recursive: true, force: true }).catch(() => {});
+      throw err;
+    }
+  }
+
+  function changed() { if (open) open.revision++; }
+  async function autoBackup(reason, now = Date.now()) {
+    const book = open;
+    if (!book || writesPaused() || relocating) return;
+    const revision = book.revision;
+    if (reason === 'scheduled') {
+      if (revision === book.savedRevision || book.running) return;
+      const options = await backups.settings();
+      if (!options.enabled || book !== open || now - book.last < options.minutes * 60000) return;
+    }
+    book.running = true;
+    try {
+      const result = await backups.automatic(book, reason);
+      if (result) { book.last = now; book.savedRevision = revision; }
+    } finally { book.running = false; }
+  }
+  async function finishSession() {
+    await closeHistory();
+    await autoBackup('session');
+    await backups.idle();
+  }
+
   // ---- scanning packages ------------------------------------------------------------------
   // Packages are the truth; library.json only adds shelves, order and colour on top.
   async function scanBooks(root) {
@@ -599,6 +665,8 @@ function create({ app, dialog, shell, writeAtomic }) {
       lib.bookMeta = meta;
     }
     reconcile(lib, books);   // never lose a book because the renderer forgot to shelve it
+    const newlyHidden = [...hiddenSet].filter((id) => !hiddenBefore.has(id));
+    if (newlyHidden.length) await backups.protect(newlyHidden);
     await writeLibrary(root, lib);
     return true;
   }
@@ -703,6 +771,7 @@ function create({ app, dialog, shell, writeAtomic }) {
   }
 
   async function renameBook(id, title) {
+    await backups.idle();
     const { root, book } = await findBook(id);
     await checkTree(book.dir);
     if (book.newerFormat) throw new Error('This book needs a newer enWriter. Nothing was changed.');
@@ -729,7 +798,9 @@ function create({ app, dialog, shell, writeAtomic }) {
 
   async function deleteBook(id) {
     const { root, book } = await findBook(id);
+    if (hiddenIn((await readLibrary(root)).lib).has(id)) await backups.protect([id]);
     if (open && open.id === id) { await closeHistory(); open = null; }
+    await backups.automatic(book, 'before-delete');
     await shell.trashItem(book.dir);   // OS trash, never fs.rm: the user can always get it back
     const { lib } = await readLibrary(root);
     reconcile(lib, await scanBooks(root));
@@ -759,13 +830,14 @@ function create({ app, dialog, shell, writeAtomic }) {
     const { book } = await findBook(id);
     if (book.newerFormat) throw new Error('This book needs a newer enWriter. Nothing was changed.');
     const file = path.join(book.dir, 'Meta', 'cover.webp');
-    if (dataUrl === null) { await fs.rm(file, { force: true }); return true; }
+    if (dataUrl === null) { await fs.rm(file, { force: true }); if (open?.id === id) changed(); return true; }
     const m = typeof dataUrl === 'string' && dataUrl.length <= COVER_MAX * 1.4 ? COVER_RE.exec(dataUrl) : null;
     if (!m || !picture(dataUrl)) throw new Error('Invalid cover image');
     const buf = Buffer.from(m[1], 'base64');
     if (!buf.length || buf.length > COVER_MAX) throw new Error('Invalid cover image');
     await fs.mkdir(path.dirname(file), { recursive: true });
     await writeAtomic(file, buf);
+    if (open?.id === id) changed();
     return true;
   }
 
@@ -778,8 +850,8 @@ function create({ app, dialog, shell, writeAtomic }) {
     await snaps.recover(book.dir);
     const reason = await bookProblem(book.dir);
     if (reason) return { id: book.id, title: book.title, recovery: { id: book.id, title: book.title, reason, snapshots: await snaps.listUsable(book.dir) } };
-    if (open && open.id !== book.id) await closeHistory();
-    open = { id: book.id, dir: book.dir };
+    if (open && open.id !== book.id) await finishSession();
+    open = { id: book.id, dir: book.dir, revision: 0, savedRevision: -1, last: Date.now() };
     snaps.sweep(book.dir).catch(() => {});
     try { await setSetting('lastBookId', book.id); } catch { /* not critical */ }
     return { id: book.id, title: book.title };
@@ -805,6 +877,7 @@ function create({ app, dialog, shell, writeAtomic }) {
     });
     // Only the final atomic replacement makes the new scenes visible. Neither the
     // old index nor the original chapter bodies are removed during the upgrade.
+    await autoBackup('before-upgrade');
     await writeAtomic(file + '.pre-schema-' + SCHEMA + '-' + randomUUID(), original.text);
     for (const { id, html } of bodies) await writeAtomic(await checked(dir, 'Files', id + '.html'), html);
     if ((await inspectJson(file)).text !== original.text) throw new Error('The book changed during upgrade. Reopen it to try again.');
@@ -874,7 +947,8 @@ function create({ app, dialog, shell, writeAtomic }) {
     const file = await bookJson();
     if (validateBook(await readJson(file)) !== SCHEMA) throw new Error(problemText);
     await logged((h) => h.index(index));
-    return writeAtomic(file, encodeBook(index));
+    await writeAtomic(file, encodeBook(index));
+    changed();
   }
 
   // ---- one-time migration of userData/novel ------------------------------------------------
@@ -950,6 +1024,7 @@ function create({ app, dialog, shell, writeAtomic }) {
     if (!st || !st.isDirectory()) throw new Error('That folder cannot be read. Choose another one.');
     await checked(p);
     const real = await fs.realpath(p);
+    await backups.checkLibrary(real);
     // A library cannot live inside a book: walk up through every parent.
     const hiddenHere = hiddenIn((await readLibrary(await libraryRoot())).lib);
     for (let d = real, prev = ''; d !== prev; prev = d, d = path.dirname(d)) {
@@ -1006,6 +1081,7 @@ function create({ app, dialog, shell, writeAtomic }) {
     if (!['move', 'fresh', 'open'].includes(mode)) throw new Error('Unknown action');
     relocating = true;
     try {
+      await backups.idle();
       const dest = pickedFolder;
       const found = await checkFolder();
       const notes = [];
@@ -1171,6 +1247,13 @@ function create({ app, dialog, shell, writeAtomic }) {
   // ---- IPC --------------------------------------------------------------------------------
   function register(ipcMain) {
     const h = (name, fn) => ipcMain.handle(name, (_e, ...args) => fn(...args));
+    backups.register(h);
+    h('backup:create', async () => {
+      const book = requireOpen();
+      if (isHiddenNow((await readLibrary(await libraryRoot())).lib, book.id)) throw new Error('Book not found');
+      const saved = await backups.save(book, 'manual');
+      return { id: saved.id, created: saved.created };
+    });
 
     h('novel:load', loadNovel);
     h('index:write', writeIndex);
@@ -1193,6 +1276,7 @@ function create({ app, dialog, shell, writeAtomic }) {
       // History first: an interrupted save is then recognised, not mistaken for tampering.
       const ok = await logged((log) => log.write(id, html, bursts, typeof src === 'string' ? src : null));
       await writeAtomic(file, html);
+      changed();
       return ok ? undefined : 'history-failed';
     });
     h('history:load', loadHistory);
@@ -1201,11 +1285,20 @@ function create({ app, dialog, shell, writeAtomic }) {
       const id = randomUUID();
       if (writesPaused()) return id;
       await writeAtomic(await fileFor(id), '');
+      changed();
       return id;
     });
-    h('chapter:delete', async (id) => (writesPaused() ? false : fs.rm(await fileFor(id), { force: true })));
-    snaps.register((name, fn) => h(name, name !== 'snapshot:restore' ? fn : async (...args) => {
+    h('chapter:delete', async (id) => {
+      if (writesPaused()) return false;
+      await fs.rm(await fileFor(id), { force: true });
+      changed();
+    });
+    snaps.register((name, fn) => h(name, async (...args) => {
+      if (name === 'snapshot:create' && args[0]?.kind === 'auto') await autoBackup('before-edit');
+      if (name !== 'snapshot:restore') return fn(...args);
+      await autoBackup('before-restore');
       const result = await fn(...args);
+      changed();
       const index = await readJson(await bookJson());
       if (index) await logged((log) => log.sync(index, 'restore'));
       return result;
@@ -1228,7 +1321,7 @@ function create({ app, dialog, shell, writeAtomic }) {
     h('plottr:import', plottrImport);
     h('plottr:cancel', () => { pending = null; return true; });
     h('book:open', openBook);
-    h('book:close', async () => { await closeHistory(); open = null; return true; });
+    h('book:close', async () => { await finishSession(); open = null; return true; });
     h('book:rename', renameBook);
     h('book:delete', deleteBook);
     h('book:cover-get', getCover);
@@ -1269,7 +1362,8 @@ function create({ app, dialog, shell, writeAtomic }) {
     }
   }
 
-  return { register, startup, closeHistory, lockPrivate: () => ps.lock(), getSettings: loadSettingsSync, onSettingChange: (cb) => { changeListeners.push(cb); } };
+  return { register, startup, closeHistory, finishSession, tick: (now) => autoBackup('scheduled', now),
+    lockPrivate: () => ps.lock(), getSettings: loadSettingsSync, onSettingChange: (cb) => { changeListeners.push(cb); } };
 }
 
 module.exports = { create, FORMAT_VERSION, SPELL_LANGUAGES, sanitiseWords };

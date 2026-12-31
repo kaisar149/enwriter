@@ -24,7 +24,11 @@ let lib = null;
 // (novel:load, index:write, chapter:*) still work, against whichever book is open.
 
 function registerIpc() {
-  lib = library.create({ app, dialog, shell, writeAtomic });
+  const onBackupWarning = (message) => {
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send('backup:warning', message);
+  };
+  lib = library.create({ app, dialog, shell, writeAtomic, onBackupWarning });
+  setInterval(() => lib.tick().catch(() => onBackupWarning('Check your backup settings.')), 60000).unref();
   lib.register(ipcMain);
   // Apply the saved theme before any window exists, and again whenever the setting changes.
   applyTheme(lib.getSettings().theme);
@@ -255,7 +259,7 @@ function createWindow() {
   }
 
   // Ask the window to save before closing, so nothing typed is ever lost.
-  guardClose({ win, ipcMain, dialog, beforeExit: () => lib.closeHistory() });
+  guardClose({ win, ipcMain, dialog, beforeExit: () => lib.finishSession() });
 }
 
 app.whenReady().then(() => {

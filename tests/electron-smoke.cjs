@@ -50,14 +50,15 @@ async function run() {
   assert.match(result.stored, /color:red/);
   assert.match(result.note, /data-name="Portrait"/);
   assert.match(result.pasted, /<b>Words<\/b>/);
+  assert.match(result.recovered, /Restored .*Smoke \(recovered\)/);
   assert.doesNotMatch(result.note + result.stored + result.pasted, /onclick|onerror|iframe|file:|position:|<script/i);
   await lib.closeHistory();
-  console.log('Electron IPC, editor, paste, note picture and save checks passed.');
+  console.log('Electron IPC, editor, paste, note picture, save and backup recovery checks passed.');
 }
 async function exercise() {
   const settings = window.api.settingsSync();
   const book = await window.api.createBook('Smoke');
-  await window.api.openBook(book.id);
+  if (!(await window.emw.book.open(book.id))) throw Error('Could not open the smoke test book');
   const index = await window.api.loadNovel();
   window.emw.store.load(index);
   await window.api.writeIndex(window.emw.store.data);
@@ -70,6 +71,21 @@ async function exercise() {
   const png = document.createElement('canvas').toDataURL();
   mini.load('<img data-name="Portrait" onerror="ignored" src="' + png + '"><a href="file:///other">label</a>');
   const pasted = window.emw.sanitize(html);
-  return { settings: settings?.theme, stored, note: mini.html(), pasted };
+  window.emw.settings.open('backups');
+  async function click(label) {
+    for (let i = 0; i < 200; i++) {
+      const buttons = document.querySelectorAll('.backup-settings:not([inert]) button');
+      const button = [...buttons].find((b) => b.textContent === label && !b.disabled);
+      if (button) { button.click(); return; }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw Error('Control unavailable: ' + label + ' ' + document.querySelector('.backup-settings')?.textContent);
+  }
+  await click('Back up open book');
+  await click('Verify and preview');
+  await click('Restore as a new book');
+  const panel = document.querySelector('.backup-settings');
+  for (let i = 0; i < 200 && panel.inert; i++) await new Promise((resolve) => setTimeout(resolve, 25));
+  return { settings: settings?.theme, stored, note: mini.html(), pasted, recovered: panel.textContent };
 }
 run().then(() => app.exit(0), (err) => { console.error(err); app.exit(1); });

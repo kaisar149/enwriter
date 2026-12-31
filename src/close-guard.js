@@ -34,7 +34,8 @@ function guardClose({ win, ipcMain, dialog, timeout = 3000, beforeExit = async (
           if (response === 0) continue;
           if (response !== 2) return;
         }
-        await Promise.race([Promise.resolve(beforeExit()).catch(() => {}), new Promise((r) => setTimeout(r, timeout))]);
+        // The renderer reply timeout must not cut off a verified copy on a slower drive.
+        await Promise.resolve(beforeExit()).catch(() => {});
         allowed = true;
         if (!win.isDestroyed()) win.close();
         return;
