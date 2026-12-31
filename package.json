@@ -9,6 +9,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test",
+    "test:electron": "node tests/electron-smoke.cjs",
     "pack": "electron-builder --dir",
     "dist": "electron-builder"
   },
@@ -68,5 +69,8 @@
   "devDependencies": {
     "electron": "^45.1.0",
     "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "sanitize-html": "^2.19.0"
   }
 }

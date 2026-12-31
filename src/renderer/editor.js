@@ -4,6 +4,7 @@
   'use strict';
   const $ = (s, r = document) => r.querySelector(s);
   const emw = window.emw;
+  const policy = emw.contentPolicy;
   const editor = $('#editor');
   const page = $('#page');
   const ribbon = $('#ribbon');
@@ -61,9 +62,10 @@
   function safeUrl(raw) {
     const u = (raw || '').trim();
     if (!u || u.startsWith('#')) return '';
-    if (/^(https?:|mailto:)/i.test(u)) return u;
+    if (policy.link(u)) return u;
     if (/^[a-z][a-z0-9+.-]*:/i.test(u)) return '';   // blocks javascript:, data:, file:
-    return 'https://' + u.replace(/^\/+/, '');
+    const url = 'https://' + u.replace(/^\/+/, '');
+    return policy.link(url) ? url : '';
   }
 
   // ---- ribbon state --------------------------------------------------------
@@ -215,36 +217,45 @@
     'SVG', 'IMG', 'VIDEO', 'AUDIO', 'CANVAS', 'FORM', 'INPUT', 'BUTTON', 'SELECT', 'TEXTAREA']);
 
   // Pictures are kept only when asked for (notes), and only ones stored inside the app: nothing is loaded from elsewhere.
-  const OWN_PICTURE = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/;
-
-  function cleanInto(node, parent, images) {
-    if (node.nodeType === Node.TEXT_NODE) { parent.append(node.nodeValue.replace(/\u00a0/g, ' ')); return; }
+  function cleanInto(node, parent, images, stored) {
+    if (node.nodeType === Node.TEXT_NODE) { parent.append(stored ? node.nodeValue : node.nodeValue.replace(/\u00a0/g, ' ')); return; }
+    if (node.nodeType !== Node.ELEMENT_NODE || node.namespaceURI !== 'http://www.w3.org/1999/xhtml') return;
     if (images && node.nodeType === Node.ELEMENT_NODE && node.tagName === 'IMG') {
       const src = node.getAttribute('src') || '';
-      if (!OWN_PICTURE.test(src)) return;
+      if (!policy.picture(src)) return;
       const img = document.createElement('img');
       img.setAttribute('src', src);
       const name = node.getAttribute('data-name');
       if (name) img.setAttribute('data-name', name.slice(0, 120));
+      if (node.hasAttribute('alt')) img.alt = node.getAttribute('alt');
       parent.append(img);
       return;
     }
-    if (node.nodeType !== Node.ELEMENT_NODE || DROP.has(node.tagName)) return;
-    const tag = RENAME[node.tagName] || node.tagName;
+    if (DROP.has(node.tagName)) return;
+    const tag = stored ? node.tagName : RENAME[node.tagName] || node.tagName;
     const st = node.style;
     let holder = parent;
-    if (KEEP.has(tag)) {
+    if (stored ? policy.tags.includes(node.localName) : KEEP.has(tag)) {
       if (tag === 'A') {
-        const href = safeUrl(node.getAttribute('href'));
+        const raw = node.getAttribute('href');
+        const href = stored ? (policy.link(raw) ? raw : '') : safeUrl(raw);
         if (href) { const a = document.createElement('a'); a.setAttribute('href', href); parent.append(a); holder = a; }
       } else {
         const el = document.createElement(tag.toLowerCase());
+        if (stored && tag === 'FONT') {
+          for (const key of ['color', 'face', 'size']) if (node.hasAttribute(key)) el.setAttribute(key, node.getAttribute(key));
+        }
         if (st && BLOCK.has(tag) && /^(left|center|right|justify)$/.test(st.textAlign)) el.style.textAlign = st.textAlign;
         parent.append(el);
         holder = el;
       }
     }
-    if (st) {
+    if (stored && holder !== parent && st) {
+      for (const key of st) {
+        const value = st.getPropertyValue(key);
+        if (Object.hasOwn(policy.styles, key) && policy.styles[key].test(value)) holder.style.setProperty(key, value);
+      }
+    } else if (!stored && st) {
       const deco = st.textDecorationLine || st.textDecoration || '';
       const wraps = [];
       if (/^(bold|[6-9]00)$/.test(st.fontWeight) && tag !== 'B') wraps.push('b');
@@ -253,23 +264,48 @@
       if (deco.includes('line-through') && tag !== 'S') wraps.push('s');
       for (const w of wraps) { const el = document.createElement(w); holder.append(el); holder = el; }
     }
-    for (const child of node.childNodes) cleanInto(child, holder, images);
+    for (const child of node.childNodes) cleanInto(child, holder, images, stored);
   }
 
-  function sanitize(html, { images = false } = {}) {
-    const body = new DOMParser().parseFromString(html, 'text/html').body;
+  function sanitize(html, { images = false, stored = false } = {}) {
+    // Parse inertly, including for unsaved text read from the outbox.
+    const template = document.createElement('template');
+    template.innerHTML = html;
     const out = document.createElement('div');
-    for (const child of body.childNodes) cleanInto(child, out, images);
+    for (const child of template.content.childNodes) cleanInto(child, out, images, stored);
+    if (stored) return out.innerHTML;
     return out.textContent.trim() || out.querySelector('br, img') ? out.innerHTML : '';
   }
 
-  editor.addEventListener('paste', (e) => {
-    e.preventDefault();
-    const html = e.clipboardData.getData('text/html');
-    const clean = html ? sanitize(html) : '';
+  function insertTransfer(data, images = false) {
+    const html = data.getData('text/html');
+    const clean = html ? sanitize(html, { images }) : '';
     document.execCommand('styleWithCSS', false, false);
     if (clean) document.execCommand('insertHTML', false, clean);
-    else document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
+    else document.execCommand('insertText', false, data.getData('text/plain'));
+  }
+
+  // Keep native selection moves inside an editor. External drops need the paste rules.
+  function guardDrops(area, images = false) {
+    let local = false;
+    area.addEventListener('dragstart', () => { local = true; });
+    area.addEventListener('dragend', () => { local = false; });
+    area.addEventListener('drop', (e) => {
+      if (local || e.defaultPrevented) return;
+      e.preventDefault();
+      if (!area.isContentEditable || ![...e.dataTransfer.types].some((type) => type === 'text/html' || type === 'text/plain')) return;
+      const caret = document.caretPositionFromPoint(e.clientX, e.clientY);
+      if (!caret || !area.contains(caret.offsetNode)) return;
+      area.focus();
+      getSelection().collapse(caret.offsetNode, caret.offset);
+      insertTransfer(e.dataTransfer, images);
+    });
+  }
+  emw.guardDrops = guardDrops;
+  guardDrops(editor);
+  editor.addEventListener('paste', (e) => {
+    e.preventDefault();
+    insertTransfer(e.clipboardData);
   });
 
   // ---- menu actions --------------------------------------------------------
@@ -300,7 +336,7 @@
     inEditor,
     load(html) {
       editor.contentEditable = 'false';
-      editor.innerHTML = html || blankHtml();
+      editor.innerHTML = sanitize(html || '', { stored: true, images: true }) || blankHtml();
       editor.contentEditable = 'true';
       savedRange = null;
       page.scrollTop = 0;

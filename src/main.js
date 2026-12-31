@@ -1,5 +1,8 @@
-const { app, BrowserWindow, Menu, ipcMain, nativeTheme, dialog, shell, session } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain: electronIpc, nativeTheme, dialog, shell, session } = require('electron');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const page = path.join(__dirname, 'renderer', 'index.html');
+const ipcMain = require('./ipc').guardedIpc(electronIpc, pathToFileURL(page).href);
 const fs = require('node:fs/promises');
 const library = require('./library');
 const { writeAtomic } = require('./files');
@@ -238,7 +241,8 @@ function createWindow() {
   });
 
   win.once('ready-to-show', () => win.show());
-  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  ipcMain.trust(win.webContents);
+  win.loadFile(page);
 
   // Links inside the editor must never navigate the app window.
   win.webContents.on('will-navigate', (e) => e.preventDefault());

@@ -1,6 +1,7 @@
 'use strict';
 // Plottr (.pltr) -> enWriter book. Pure and read-only: the file is untrusted JSON.
 const { randomUUID } = require('node:crypto');
+const { picture: validPicture } = require('./renderer/content-policy');
 
 const MAX_BYTES = 50 * 1024 * 1024;
 const MAX_ITEMS = 20000;
@@ -86,7 +87,8 @@ function imageOf(j, id) {
   if (!m) return null;
   const head = Buffer.from(m[1].slice(0, 16), 'base64').toString('latin1');
   const type = head.startsWith('\x89PNG') ? 'png' : head.startsWith('\xff\xd8\xff') ? 'jpeg' : head.startsWith('GIF8') ? 'gif' : head.slice(8, 12) === 'WEBP' ? 'webp' : '';
-  return type ? `data:image/${type};base64,${m[1]}` : null;
+  const url = type ? `data:image/${type};base64,${m[1]}` : null;
+  return validPicture(url) ? url : null;
 }
 
 // thumbs: { plottrImageId: webp data URL re-encoded by the renderer }.
@@ -111,7 +113,7 @@ function convert(j, bookId, title, thumbs = {}) {
     if (id === null || id === undefined || id === '') return '';
     if (imageOf(j, id)) images.add(String(id));
     const t = own(thumbs, String(id));
-    return typeof t === 'string' && t.length < 6e6 && /^data:image\/webp;base64,[A-Za-z0-9+/=]+$/.test(t) ? t : '';
+    return typeof t === 'string' && t.length < 6e6 && t.startsWith('data:image/webp;') && validPicture(t) ? t : '';
   };
 
   for (const t of objs(j.tags)) {

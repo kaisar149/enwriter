@@ -348,6 +348,7 @@
       e.preventDefault();
       insertImage(img);
     });
+    emw.guardDrops(area, true);
     area.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && e.altKey && atCaret()) { e.preventDefault(); openPicture(atCaret()); return; }
       if (e.key === 'Tab') { e.preventDefault(); document.execCommand(e.shiftKey ? 'outdent' : 'insertText', false, '\t'); }
@@ -355,7 +356,7 @@
 
     return {
       el: area,
-      load(html) { area.innerHTML = html || '<p><br></p>'; saved = null; P.prepare(area); },
+      load(html) { area.innerHTML = emw.sanitize(html || '', { stored: true, images: true }) || '<p><br></p>'; saved = null; P.prepare(area); },
       setReadOnly(on) { area.contentEditable = on ? 'false' : 'true'; bar.inert = !!on; },
       html: () => area.innerHTML,
       text: () => area.innerText,

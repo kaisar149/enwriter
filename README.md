@@ -145,7 +145,7 @@ npm test
 
 ### Regression and release checks
 
-GitHub Actions runs npm test on Windows, macOS and Linux with Node 22. All three jobs must succeed before any packaging job starts. The tests run from source without installing Electron.
+GitHub Actions runs npm test on Windows, macOS and Linux with Node 22. All three jobs must succeed before any packaging job starts. The unit tests use the locked runtime dependencies, including sanitize-html. The Windows build also runs `npm run test:electron` in a hidden window with a temporary library and profile. Run it locally after `npm ci`.
 
 During 0.9 development, the invalid book structure case (EW-005) has a conditional TODO marker. Other failures block builds. When fixing EW-005, remove its knownIssue call and keep the assertion so a recurrence blocks development builds too.
 

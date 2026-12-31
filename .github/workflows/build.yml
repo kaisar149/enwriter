@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-      # These tests use Node built-ins and application sources only.
+      - run: npm ci --omit=dev --ignore-scripts
       - run: npm test
         env:
           ENWRITER_STRICT: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}
@@ -53,6 +53,9 @@ jobs:
           cache: npm
 
       - run: npm ci
+      - name: Check Electron IPC and rich-text editors
+        if: runner.os == 'Windows'
+        run: npm run test:electron
 
       # --publish never: electron-builder only builds; the release job below does the uploading.
       # Pull requests: portable test builds. Pushes, tags and manual runs: the real installers.

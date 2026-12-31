@@ -18,6 +18,7 @@ const privateShelfModule = require('./private-shelf');
 const { inspectJson, inspectJsonSync, setAside } = require('./files');
 const historyModule = require('./history');
 const plottr = require('./plottr');
+const { bodyFor, picture, MAX_BODY } = require('./content');
 const { buildReport } = require('./history-report');
 const { textOfHtml } = require('./renderer/history/text');
 
@@ -674,7 +675,7 @@ function create({ app, dialog, shell, writeAtomic }) {
     try {
       await fs.mkdir(path.join(dir, 'Files'));
       await fs.mkdir(path.join(dir, 'Meta'));
-      for (const [key, text] of Object.entries(files)) await writeAtomic(path.join(dir, 'Files', key + '.html'), text);
+      for (const [key, text] of Object.entries(files)) await writeAtomic(path.join(dir, 'Files', key + '.html'), bodyFor(key, text));
       await writeAtomic(path.join(dir, 'book.json'), JSON.stringify(index, null, 2));
       await writeInfo(dir, id);
       const dest = path.join(root, await uniqueFolder(root, book.title));
@@ -736,8 +737,10 @@ function create({ app, dialog, shell, writeAtomic }) {
   async function getCover(id) {
     const { book } = await findBook(id);
     try {
-      const buf = await fs.readFile(path.join(book.dir, 'Meta', 'cover.webp'));
-      return 'data:image/webp;base64,' + buf.toString('base64');
+      const file = path.join(book.dir, 'Meta', 'cover.webp');
+      if ((await fs.stat(file)).size > COVER_MAX) return null;
+      const url = 'data:image/webp;base64,' + (await fs.readFile(file)).toString('base64');
+      return picture(url) ? url : null;
     } catch { return null; }
   }
 
@@ -747,7 +750,7 @@ function create({ app, dialog, shell, writeAtomic }) {
     const file = path.join(book.dir, 'Meta', 'cover.webp');
     if (dataUrl === null) { await fs.rm(file, { force: true }); return true; }
     const m = typeof dataUrl === 'string' && dataUrl.length <= COVER_MAX * 1.4 ? COVER_RE.exec(dataUrl) : null;
-    if (!m) throw new Error('Invalid cover image');
+    if (!m || !picture(dataUrl)) throw new Error('Invalid cover image');
     const buf = Buffer.from(m[1], 'base64');
     if (!buf.length || buf.length > COVER_MAX) throw new Error('Invalid cover image');
     await fs.mkdir(path.dirname(file), { recursive: true });
@@ -1137,7 +1140,11 @@ function create({ app, dialog, shell, writeAtomic }) {
     h('index:write', writeIndex);
     h('chapter:read', async (id) => {
       // A missing file is an empty scene. Any other failure must reach the renderer, or autosave would blank it.
-      try { return await fs.readFile(await fileFor(id), { encoding: 'utf8', flag: readFlags }); } catch (err) {
+      try {
+        const file = await fileFor(id);
+        if ((await fs.stat(file)).size > MAX_BODY) throw new Error('Chapter too large');
+        return bodyFor(id, await fs.readFile(file, { encoding: 'utf8', flag: readFlags }));
+      } catch (err) {
         if (err.code === 'ENOENT') return '';
         throw new Error('That text could not be read, so it was left as it is.');
       }
@@ -1146,6 +1153,7 @@ function create({ app, dialog, shell, writeAtomic }) {
       if (typeof html !== 'string') throw new Error('Invalid content');
       if (writesPaused()) return false;
       const file = await fileFor(id);
+      html = bodyFor(id, html);
       // History first: an interrupted save is then recognised, not mistaken for tampering.
       const ok = await logged((log) => log.write(id, html, bursts, typeof src === 'string' ? src : null));
       await writeAtomic(file, html);
