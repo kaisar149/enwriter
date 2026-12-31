@@ -56,7 +56,16 @@ jobs:
         run: npm run test:electron
       - name: Check Electron under Xvfb
         if: runner.os == 'Linux'
-        run: xvfb-run -a npm run test:electron
+        shell: bash
+        run: |
+          # Electron downloads its runtime lazily. Resolve it before preparing the sandbox.
+          node -e "require('electron')"
+          helper=node_modules/electron/dist/chrome-sandbox
+          test -f "$helper" && test ! -L "$helper" || exit 1
+          sudo chown root:root "$helper"
+          sudo chmod 4755 "$helper"
+          test "$(stat -c '%u:%a' "$helper")" = "0:4755"
+          xvfb-run -a npm run test:electron
 
       # --publish never: electron-builder only builds; the release job below does the uploading.
       # Pull requests: portable test builds. Pushes, tags and manual runs: the real installers.

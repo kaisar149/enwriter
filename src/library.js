@@ -831,6 +831,10 @@ function create({ app, dialog, shell, writeAtomic, onBackupWarning = () => {}, p
       throw err;
     }
     pending = null;
+    if (book.external) {
+      const key = require('node:crypto').createHash('sha256').update(JSON.stringify([book.dir, book.id])).digest('hex');
+      return { id, title: book.title, compileKey: 'external-' + key };
+    }
     return { id, title: book.title };
   }
 
@@ -1312,6 +1316,7 @@ function create({ app, dialog, shell, writeAtomic, onBackupWarning = () => {}, p
   function register(ipcMain) {
     const h = (name, fn) => ipcMain.handle(name, (_e, ...args) => fn(...args));
     backups.register(h);
+    require('./export').registerExport(h, dialog, shell, requireOpen);
     h('backup:create', async () => {
       const book = requireOpen();
       if (isHiddenNow((await readLibrary(await libraryRoot())).lib, book.id)) throw new Error('Book not found');

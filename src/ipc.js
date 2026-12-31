@@ -41,6 +41,8 @@ allow('chapter:read chapter:delete book:open book:delete book:cover-get book:rev
 allow('close-ready window:focus-mode', [bool]);
 allow('book:next-package book:choose-package');
 allow('backup:status backup:create backup:choose backup:local');
+allow('compile:cancel');
+allow('compile:proof', [id, string(32 * MiB)], 32 * MiB);
 allow('backup:restore backup:verify', [id]);
 allow('backup:configure', [(v) => record(v) && Object.keys(v).length === 3 && require('./backups').validOptions(v)]);
 allow('spell:replace', [string(100)]);

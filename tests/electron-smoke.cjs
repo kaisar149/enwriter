@@ -20,6 +20,15 @@ if (!process.versions.electron) {
     });
     if (child.error) throw child.error;
     process.exitCode = child.status ?? 1;
+    if (!process.exitCode && !process.argv.includes('--benchmark')) {
+      const second = path.join(path.dirname(launchPath(profile)), 'Second book.mwt');
+      const restart = require('node:child_process').spawnSync(require('electron'), [__filename, second], {
+        env: { ...process.env, ENWRITER_TEST_PROFILE: profile, ENWRITER_PRESET_RESTART: '1' },
+        windowsHide: true, stdio: 'inherit', timeout: 60000
+      });
+      if (restart.error) throw restart.error;
+      process.exitCode = restart.status ?? 1;
+    }
   } finally {
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
   }
@@ -43,25 +52,30 @@ async function openAgain(file) {
   assert.equal(code, 0);
 }
 const page = path.resolve(__dirname, '../src/renderer/index.html');
-async function run() {
-  await app.whenReady();
-  const ipc = guardedIpc(ipcMain, pathToFileURL(page).href);
-  const launch = launchPath(root);
+function seedBooks(launch, other) {
   fs.mkdirSync(path.join(launch, 'Meta'), { recursive: true });
   fs.mkdirSync(path.join(launch, 'Files'));
   fs.writeFileSync(path.join(launch, 'Meta', 'info.json'), JSON.stringify({ bookId: 'launch-book', formatVersion: 1 }));
   fs.writeFileSync(path.join(launch, 'book.json'), JSON.stringify({
     schema: 2, title: 'Launch book', chapters: [{ id: 'chapter', title: 'One', scenes: [{ id: 'scene1', title: 'Scene' }] }]
   }));
-  const other = path.join(path.dirname(launch), 'Second book.mwt');
   fs.cpSync(launch, other, { recursive: true });
   fs.writeFileSync(path.join(other, 'Meta', 'info.json'), JSON.stringify({ bookId: 'second-book', formatVersion: 1 }));
   fs.writeFileSync(path.join(other, 'Files', 'scene1.html'), '<p>Second manuscript</p>');
+}
+async function run() {
+  await app.whenReady();
+  const ipc = guardedIpc(ipcMain, pathToFileURL(page).href);
+  const launch = launchPath(root);
+  const other = path.join(path.dirname(launch), 'Second book.mwt');
+  const restart = process.env.ENWRITER_PRESET_RESTART === '1';
+  if (!restart) seedBooks(launch, other);
   const benchmark = process.env.ENWRITER_BENCH === '1';
-  let failSave = !benchmark;
+  let failSave = !benchmark && !restart;
   const lib = create({
     app: { getPath: (key) => key === 'userData' ? root : path.join(root, key), getVersion: () => '0.9.0' },
-    shell: {}, dialog: {}, packageQueue,
+    shell: { showItemInFolder() {} },
+    dialog: { showSaveDialog: async () => ({ filePath: path.join(root, 'proof.html') }) }, packageQueue,
     async writeAtomic(file, ...args) {
       if (failSave && path.basename(file) === 'scene1.html') throw Error('Simulated scene write failure');
       return writeAtomic(file, ...args);
@@ -84,6 +98,13 @@ async function run() {
     }
     throw Error('Launch failed: ' + await win.webContents.executeJavaScript('document.body.innerText.slice(-400)'));
   };
+  if (restart) {
+    await expectLaunch('second-book');
+    await win.webContents.executeJavaScript('(' + checkPresets.toString() + ')(true)');
+    await lib.closeHistory();
+    console.log('Preset reuse on a second book after Electron restart passed.');
+    return;
+  }
   await expectLaunch();
   if (benchmark) {
     await require('../scripts/render-history.cjs')(win, launch, lib);
@@ -111,6 +132,9 @@ async function run() {
   await expectLaunch();
   assert.match(await editorHtml(), /Unsaved first manuscript/);
   assert.equal(BrowserWindow.getAllWindows().length, 1);
+  await win.webContents.executeJavaScript('(' + checkCompilation.toString() + ')()');
+  assert.match(fs.readFileSync(path.join(root, 'proof.html'), 'utf8'), /Fresh manuscript text/);
+  await win.webContents.executeJavaScript('(' + checkPresets.toString() + ')(false)');
   const result = await win.webContents.executeJavaScript('(' + exercise.toString() + ')()');
   assert.ok(result.settings);
   assert.match(result.stored, /line-height:1.75/);
@@ -125,6 +149,115 @@ async function run() {
   await lib.closeHistory();
   console.log('Electron package launch and switching, IPC, editor, paste, note picture, save and backup recovery checks passed.');
 }
+async function checkCompilation() {
+  const get = name => document.getElementById('compile-' + name);
+  const open = () => document.querySelector('[data-action="compile"]').click();
+  const wait = async predicate => {
+    for (let i = 0; i < 200; i++) {
+      if (predicate()) return;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw Error('Compilation stalled: ' + get('status').textContent);
+  };
+  const store = window.emw.store;
+  const plot = store.data.plotlines[0].id;
+  store.addScene('chapter', plot, { title: 'Omitted' });
+  const second = store.addChapter(1, 'Two');
+  store.addScene(second, plot, { title: 'Middle' });
+  const third = store.addChapter(2, 'Three');
+  const ending = store.addScene(third, plot, { title: 'Ending' });
+  await window.api.writeChapter(ending, '<p>Final scene.</p>', []);
+  window.emw.editor.load('<p>Fresh manuscript text</p>');
+  document.querySelector('#editor').dispatchEvent(new Event('input', { bubbles: true }));
+  open();
+  if (document.activeElement !== get('reset')) throw Error('Missing initial focus');
+  get('none').click();
+  if (!get('review').disabled || !get('save').disabled) throw Error('Empty selection allowed');
+  get('tree').querySelector('.scene input').click();
+  get('tree').querySelector('[data-id="' + ending + '"] input').click();
+  for (let i = 0; i < 2; i++) get('tree').querySelector('[aria-label="Move Three up"]').click();
+  get('review').click();
+  await wait(() => !get('save').disabled);
+  if (get('preview').textContent !== 'Chapter 1 — Three\n\nFinal scene.\n\nChapter 2 — One\n\nFresh manuscript text' ||
+      !get('status').textContent.includes('5 manuscript words'))
+    throw Error('Stale preview: ' + get('preview').textContent);
+  get('save').click();
+  await wait(() => get('status').textContent === 'Proof saved.');
+  get('close').click();
+  await new Promise(resolve => setTimeout(resolve, 60));
+  if (store.data.chapters[0].id !== 'chapter' || !store.deleteScene(ending)) throw Error('Changed editor order or failed deletion');
+  open();
+  if (get('tree').firstChild.dataset.id !== third) throw Error('Export order not remembered');
+  if (!get('missing').innerText.includes('no longer available')) throw Error('Missing selection warning');
+  get('reset').click();
+  get('close').click();
+}
+
+async function checkPresets(restarted) {
+  const byId = id => document.getElementById(id);
+  const set = (id, value) => {
+    const el = byId(id);
+    el.value = value;
+    el.dispatchEvent(new Event('change'));
+  };
+  const wait = async test => {
+    for (let i = 0; i < 100; i++) {
+      if (test()) return;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw Error('Preset check timed out: ' + byId('preset-info').innerText + ' / ' + byId('preset-sample').innerText);
+  };
+  await wait(() => !byId('compile-tree').childElementCount);
+  const { emw } = window;
+  if (!restarted) {
+    emw.editor.load('<p><span style="font-family:Arial"><i>Italic</i> <b>bold</b></span></p>');
+    byId('editor').dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  const original = emw.editor.html();
+  emw.actions.compile();
+  const picker = byId('compile-preset');
+  const sample = byId('preset-sample');
+  const front = byId('compile-front');
+  if (restarted) {
+    const custom = [...picker.options].find(o => o.text === 'Double spaced');
+    if (!custom) throw Error('Missing saved preset after restart');
+    set('compile-preset', custom.value);
+    await wait(() => sample.textContent.includes('Second manuscript'));
+    if (front.value || !document.querySelector('.compile-row.scene input').checked ||
+        byId('preset-spacing').value !== '2' || byId('preset-paper').value !== 'A4' ||
+        byId('preset-font').value !== 'Georgia') throw Error('Wrong custom layout or leaked book settings');
+  } else {
+    front.value = 'Writer • writer@example.org';
+    front.dispatchEvent(new Event('input'));
+    document.querySelector('.compile-row.scene input').click();
+    set('compile-preset', 'reading');
+    set('preset-paper', 'A4');
+    set('preset-spacing', '2');
+    set('compile-preset', 'ebook');
+    if (byId('preset-paper') || byId('preset-pages') || !byId('preset-gap')) throw Error('Invalid ebook controls');
+    set('compile-preset', 'reading');
+    if (byId('preset-paper').value !== 'A4' || byId('preset-spacing').value !== '2') throw Error('Lost print draft');
+    byId('preset-reset').click();
+    if (byId('preset-spacing').value !== '1.5' || byId('preset-paper').value !== 'Letter') throw Error('Reset failed');
+    set('preset-paper', 'A4');
+    for (const [action, name] of [['copy', 'My reading copy'], ['rename', 'Double spaced']]) {
+      byId('preset-' + action).click();
+      byId('dialog-input').value = name;
+      byId('dialog-ok').click();
+      await wait(() => picker.selectedOptions[0].text === name);
+    }
+    set('preset-spacing', '2');
+    byId('preset-save').click();
+    if (localStorage.getItem('emwriter.layoutPresets.v1').includes('writer@example.org')) throw Error('Shared private data');
+    document.querySelector('.compile-row.scene input').click();
+    await wait(() => sample.querySelector('[style*="italic"]') && sample.querySelector('[style*="bold"]'));
+    if (sample.innerHTML.includes('Arial') || !sample.querySelector('.sample-break')) throw Error('Incorrect layout sample');
+    byId('compile-none').click();
+  }
+  if (emw.editor.html() !== original) throw Error('Preset changed editor formatting');
+  byId('compile-close').click();
+}
+
 async function exercise() {
   const settings = window.api.settingsSync();
   const book = await window.api.createBook('Smoke');

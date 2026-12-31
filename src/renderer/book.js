@@ -12,6 +12,7 @@
   const emw = window.emw;
 
   let id = null;
+  let compileKey;
   let busy = false;
   let upgraded = false;
   const listeners = [];
@@ -50,6 +51,7 @@
   const book = {
     flushPending,
     get id() { return id; },
+    get compileKey() { return compileKey; },
     get title() { return (emw.store && emw.store.data && emw.store.data.title) || ''; },
     // true when loading the book had to upgrade its data (so the caller knows it is worth saving)
     get upgraded() { return upgraded; },
@@ -75,6 +77,7 @@
         emw.store.load(raw);
         upgraded = JSON.stringify(emw.store.data) !== before;
         id = newId;
+        compileKey = opened?.compileKey || id;
       } catch (err) {
         // The main process may already point at the new book while we still show the old one.
         // Put it back, or later saves would go to the wrong book.

@@ -17,7 +17,7 @@ async function renameWithRetry(from, to) {
   }
 }
 
-async function writeNow(file, data) {
+async function writeNow(file, data, validate) {
   const tmp = `${file}.${process.pid}-${randomBytes(6).toString('hex')}.tmp`;
   try {
     const h = await fs.open(tmp, 'wx');
@@ -25,6 +25,7 @@ async function writeNow(file, data) {
       await h.writeFile(data, typeof data === 'string' ? 'utf8' : undefined);
       await h.sync();
     } finally { await h.close(); }
+    if (validate) await validate(await fs.readFile(tmp));
     await renameWithRetry(tmp, file);
   } catch (err) {
     await fs.rm(tmp, { force: true }).catch(() => {});
@@ -37,9 +38,9 @@ async function writeNow(file, data) {
 }
 
 // Writes to one file run one after another, in the order they were asked for.
-function writeAtomic(file, data) {
+function writeAtomic(file, data, validate) {
   const key = path.resolve(file);
-  const run = (queues.get(key) || Promise.resolve()).catch(() => {}).then(() => writeNow(file, data));
+  const run = (queues.get(key) || Promise.resolve()).catch(() => {}).then(() => writeNow(file, data, validate));
   queues.set(key, run);
   const done = () => { if (queues.get(key) === run) queues.delete(key); };
   run.then(done, done);

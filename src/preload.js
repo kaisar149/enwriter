@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('api', {
   writeChapter: (id, html, bursts, src) => ipcRenderer.invoke('chapter:write', id, html, bursts, src),
   historyLoad: () => ipcRenderer.invoke('history:load'),
   historyExport: (opts) => ipcRenderer.invoke('history:export', opts),
+  saveProof: (bookId, text) => ipcRenderer.invoke('compile:proof', bookId, text),
+  cancelProof: () => ipcRenderer.invoke('compile:cancel'),
   createChapter: () => ipcRenderer.invoke('chapter:create'),
   deleteChapter: (id) => ipcRenderer.invoke('chapter:delete', id),
   plottrPick: () => ipcRenderer.invoke('plottr:pick'),

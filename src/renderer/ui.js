@@ -162,6 +162,7 @@
       ['New scene', 'Ctrl+Shift+N', 'newScene'],
       ['Save and snapshot', 'Ctrl+S', 'save'],
       ['Save snapshot with a name…', 'Ctrl+Shift+S', 'saveSnapshotAs'],
+      ['Compile & Export…', '', 'compile'],
       null,
       ['Settings…', 'Ctrl+,', 'openSettings'],
       null,
