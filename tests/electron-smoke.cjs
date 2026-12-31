@@ -31,9 +31,18 @@ const page = path.resolve(__dirname, '../src/renderer/index.html');
 async function run() {
   await app.whenReady();
   const ipc = guardedIpc(ipcMain, pathToFileURL(page).href);
+  const packageQueue = require('../src/file-open').createQueue();
+  const launch = path.join(root, 'documents', 'enWriter', 'Launch book.mwt');
+  fs.mkdirSync(path.join(launch, 'Meta'), { recursive: true });
+  fs.mkdirSync(path.join(launch, 'Files'));
+  fs.writeFileSync(path.join(launch, 'Meta', 'info.json'), JSON.stringify({ bookId: 'launch-book', formatVersion: 1 }));
+  fs.writeFileSync(path.join(launch, 'book.json'), JSON.stringify({
+    schema: 2, title: 'Launch book', chapters: [{ id: 'chapter', title: 'One', scenes: [{ id: 'scene1', title: 'Scene' }] }]
+  }));
+  packageQueue.push([path.join(root, 'missing.mwt'), launch]);
   const lib = create({
     app: { getPath: (key) => key === 'userData' ? root : path.join(root, key), getVersion: () => '0.9.0' },
-    shell: {}, dialog: {}, writeAtomic
+    shell: {}, dialog: {}, writeAtomic, packageQueue
   });
   lib.register(ipc);
   ipc.handle('spell:info', () => ({ system: true, language: null }));
@@ -44,6 +53,14 @@ async function run() {
   } });
   ipc.trust(win.webContents);
   await win.loadFile(page);
+  const expectLaunch = async () => {
+    for (let i = 0; i < 240; i++) {
+      if (await win.webContents.executeJavaScript("window.emw.book.id === 'launch-book' && window.emw.view() === 'manuscript'")) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw Error('Launch failed: ' + await win.webContents.executeJavaScript('document.body.innerText.slice(-400)'));
+  };
+  await expectLaunch();
   const result = await win.webContents.executeJavaScript('(' + exercise.toString() + ')()');
   assert.ok(result.settings);
   assert.match(result.stored, /line-height:1.75/);
@@ -52,8 +69,12 @@ async function run() {
   assert.match(result.pasted, /<b>Words<\/b>/);
   assert.match(result.recovered, /Restored .*Smoke \(recovered\)/);
   assert.doesNotMatch(result.note + result.stored + result.pasted, /onclick|onerror|iframe|file:|position:|<script/i);
+  packageQueue.push([launch]);
+  win.webContents.send('book:package-pending');
+  await win.webContents.executeJavaScript("document.getElementById('settings-dialog').close()");
+  await expectLaunch();
   await lib.closeHistory();
-  console.log('Electron IPC, editor, paste, note picture, save and backup recovery checks passed.');
+  console.log('Electron package launch and switching, IPC, editor, paste, note picture, save and backup recovery checks passed.');
 }
 async function exercise() {
   const settings = window.api.settingsSync();

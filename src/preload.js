@@ -1,6 +1,9 @@
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
+  nextPackage: () => ipcRenderer.invoke('book:next-package'),
+  choosePackage: () => ipcRenderer.invoke('book:choose-package'),
+  onPackagePending: (cb) => ipcRenderer.on('book:package-pending', () => cb()),
   backupStatus: () => ipcRenderer.invoke('backup:status'),
   backupConfigure: (opts) => ipcRenderer.invoke('backup:configure', opts),
   backupChoose: () => ipcRenderer.invoke('backup:choose'),

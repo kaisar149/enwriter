@@ -62,7 +62,7 @@ function sanitiseWords(list) {
   return out;
 }
 
-function create({ app, dialog, shell, writeAtomic, onBackupWarning = () => {} }) {
+function create({ app, dialog, shell, writeAtomic, onBackupWarning = () => {}, packageQueue }) {
   // ---- settings.json -------------------------------------------------------------------------
   // Lives in userData, never in the library: the library's own location is a setting.
   // DEFAULTS is mirrored in renderer/settings.js; saved values are merged over it, so a setting
@@ -333,7 +333,7 @@ function create({ app, dialog, shell, writeAtomic, onBackupWarning = () => {} })
   const problemText = 'This book’s book.json is damaged or cannot be read. It was left as it is. Open the book from Home to recover it.';
 
   // ---- the open book ----------------------------------------------------------------------
-  let open = null;   // { id, dir }
+  let open = null;   // id is the on-disk identity, key is the renderer's session handle
 
   function requireOpen() {
     if (!open) throw new Error('No book is open');
@@ -494,13 +494,77 @@ function create({ app, dialog, shell, writeAtomic, onBackupWarning = () => {} })
     return books;
   }
 
+  // A native picker or OS launch is the only way to register an outside book.
+  // Use a session handle so a copied package cannot select its namesake in the library.
+  const outside = new Map();
+  async function inspectPackage(file) {
+    if (!path.isAbsolute(file) || path.extname(file).toLowerCase() !== EXT) throw new Error('Select a .mwt book folder.');
+    await checked(file);
+    if (!(await fs.lstat(file)).isDirectory()) throw new Error('An enWriter book must be a .mwt folder.');
+    const dir = await fs.realpath(file);
+    const parent = path.dirname(dir);
+    if (parent.split(path.sep).some((name) => name.toLowerCase().endsWith(EXT))) throw new Error('Select the outer book folder.');
+    const root = await fs.realpath(await libraryRoot());
+    const external = path.relative(parent, root) !== '';
+    if (external) {
+      await backups.checkLibrary(dir);
+      if (path.basename(dir).toLowerCase() === 'book.mwt' &&
+          (await inspectJson(await checked(parent, 'manifest.json'))).status !== 'missing') {
+        throw new Error('Use Settings → Backups to restore a backup before editing it.');
+      }
+    }
+    await checkTree(dir);
+    let info = await readJson(await checked(dir, 'Meta', 'info.json'));
+    if (!info || typeof info.bookId !== 'string' || !ID_RE.test(info.bookId)) {
+      info = await readJson(await checked(dir, 'Meta', 'info.json.bak'));
+    }
+    const id = info?.bookId;
+    if (typeof id !== 'string' || !ID_RE.test(id) || id.length > 200) throw new Error('The folder has no valid enWriter book identity.');
+    checkVersion(info, 'This book');
+    const { lib } = await readLibrary(root);
+    if (isHiddenNow(lib, id)) throw new Error('Book unavailable. Unlock the private shelf if this book is private.');
+    if (external) {
+      for (const name of ['library.json', 'library.json.bak']) {
+        const r = await inspectJson(await checked(parent, name));
+        if (r.status === 'missing') continue;
+        if (!r.data || cleanPrivate(r.data.privateShelf).books.includes(id)) {
+          throw new Error('Open the source library in Settings to access this book.');
+        }
+        break;
+      }
+    } else {
+      const matches = (await scanBooks(root)).filter((b) => b.id === id);
+      if (matches.length !== 1 || path.relative(matches[0].dir, dir)) throw new Error('The book identity is missing or duplicated in this library.');
+    }
+    return { id, dir, external, folder: path.basename(dir), title: path.basename(dir).slice(0, -EXT.length) };
+  }
+
+  async function selectPackage(file) {
+    const book = await inspectPackage(file);
+    if (!book.external) return { id: book.id, external: false };
+    for (const [key, previous] of outside) {
+      if (previous.dir === book.dir && previous.id === book.id) return { id: key, external: true };
+    }
+    const key = 'external-' + randomUUID();
+    outside.set(key, book);
+    return { id: key, external: true };
+  }
+
+  async function selectedBook(key) {
+    const selected = outside.get(key);
+    if (!selected) return (await findBook(key, { allowOpen: true })).book;
+    const book = await inspectPackage(selected.dir);
+    if (book.id !== selected.id || !book.external) throw new Error('The selected book changed. Open it again.');
+    return book;
+  }
+
   // A hidden book is "not found" while the shelf is locked, for every action that names a book. The one
   // exception is opening the book that is already open (book.js puts the previous book back that way).
   async function findBook(id, { allowOpen = false } = {}) {
     if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error('Invalid book id');
     const root = await libraryRoot();
     const { lib } = await readLibrary(root);
-    if (isHiddenNow(lib, id) && !(allowOpen && open && open.id === id)) throw new Error('Book not found');
+    if (isHiddenNow(lib, id) && !(allowOpen && open?.key === id)) throw new Error('Book not found');
     const hit = (await scanBooks(root)).find((b) => b.id === id);
     if (!hit) throw new Error('Book not found');
     if (!inside(root, hit.dir)) throw new Error('Book is outside the library');
@@ -784,7 +848,7 @@ function create({ app, dialog, shell, writeAtomic, onBackupWarning = () => {} })
     await writeAtomic(path.join(book.dir, 'book.json'), encodeBook(data));
     // Move the folder too, unless the name would not change.
     let dir = book.dir;
-    if (open && open.id === id) await closeHistory();
+    if (open?.key === id) await closeHistory();
     if (folderBase(clean) + EXT !== book.folder) {
       const folder = await uniqueFolder(root, clean);
       const next = path.join(root, folder);
@@ -792,14 +856,14 @@ function create({ app, dialog, shell, writeAtomic, onBackupWarning = () => {} })
       await fs.rename(book.dir, next);
       dir = next;
     }
-    if (open && open.id === id) open.dir = dir;
+    if (open?.key === id) open.dir = dir;
     return { id, title: clean };
   }
 
   async function deleteBook(id) {
     const { root, book } = await findBook(id);
     if (hiddenIn((await readLibrary(root)).lib).has(id)) await backups.protect([id]);
-    if (open && open.id === id) { await closeHistory(); open = null; }
+    if (open?.key === id) { await closeHistory(); open = null; }
     await backups.automatic(book, 'before-delete');
     await shell.trashItem(book.dir);   // OS trash, never fs.rm: the user can always get it back
     const { lib } = await readLibrary(root);
@@ -830,31 +894,31 @@ function create({ app, dialog, shell, writeAtomic, onBackupWarning = () => {} })
     const { book } = await findBook(id);
     if (book.newerFormat) throw new Error('This book needs a newer enWriter. Nothing was changed.');
     const file = path.join(book.dir, 'Meta', 'cover.webp');
-    if (dataUrl === null) { await fs.rm(file, { force: true }); if (open?.id === id) changed(); return true; }
+    if (dataUrl === null) { await fs.rm(file, { force: true }); if (open?.key === id) changed(); return true; }
     const m = typeof dataUrl === 'string' && dataUrl.length <= COVER_MAX * 1.4 ? COVER_RE.exec(dataUrl) : null;
     if (!m || !picture(dataUrl)) throw new Error('Invalid cover image');
     const buf = Buffer.from(m[1], 'base64');
     if (!buf.length || buf.length > COVER_MAX) throw new Error('Invalid cover image');
     await fs.mkdir(path.dirname(file), { recursive: true });
     await writeAtomic(file, buf);
-    if (open?.id === id) changed();
+    if (open?.key === id) changed();
     return true;
   }
 
   async function openBook(id) {
-    const { book } = await findBook(id, { allowOpen: true });
+    const book = await selectedBook(id);
     await checkTree(book.dir);
     // The library scan also checks the fallback identity when info.json is damaged.
     if (book.newerFormat) throw Object.assign(new Error('This book needs a newer version of enWriter.'), { code: 'NEWER_FORMAT' });
     // A restore that was interrupted (crash, power cut) is finished before anything is read.
     await snaps.recover(book.dir);
     const reason = await bookProblem(book.dir);
-    if (reason) return { id: book.id, title: book.title, recovery: { id: book.id, title: book.title, reason, snapshots: await snaps.listUsable(book.dir) } };
-    if (open && open.id !== book.id) await finishSession();
-    open = { id: book.id, dir: book.dir, revision: 0, savedRevision: -1, last: Date.now() };
+    if (reason) return { id, title: book.title, recovery: { id, title: book.title, reason, snapshots: await snaps.listUsable(book.dir) } };
+    if (open && open.key !== id) await finishSession();
+    open = { id: book.id, key: id, dir: book.dir, revision: 0, savedRevision: -1, last: Date.now() };
     snaps.sweep(book.dir).catch(() => {});
-    try { await setSetting('lastBookId', book.id); } catch { /* not critical */ }
-    return { id: book.id, title: book.title };
+    if (!book.external) try { await setSetting('lastBookId', book.id); } catch { /* not critical */ }
+    return { id, title: book.title };
   }
 
   // ---- renderer-facing novel:load / writes (same channels as before) -----------------------
@@ -913,7 +977,7 @@ function create({ app, dialog, shell, writeAtomic, onBackupWarning = () => {} })
   // choice: { snapshot: <id> } or { blank: true }. The bad book.json is kept beside the new one, and
   // no text file that still exists is overwritten: a snapshot only fills in what is missing.
   async function recoverBook(id, choice) {
-    const { book } = await findBook(id);
+    const book = outside.has(id) ? await selectedBook(id) : (await findBook(id)).book;
     if (book.newerFormat) throw Object.assign(new Error('This book needs a newer version of enWriter.'), { code: 'NEWER_FORMAT' });
     await checkTree(book.dir);
     if (!(await bookProblem(book.dir))) return true;
@@ -1320,13 +1384,26 @@ function create({ app, dialog, shell, writeAtomic, onBackupWarning = () => {} })
     h('plottr:pick', plottrPick);
     h('plottr:import', plottrImport);
     h('plottr:cancel', () => { pending = null; return true; });
+    h('book:next-package', () => packageQueue ? packageQueue.next(async (file) => {
+      try { return await selectPackage(file); }
+      catch (err) { return { error: err.code ? 'The selected book folder could not be read.' : err.message }; }
+    }) : null);
+    h('book:choose-package', async () => {
+      const pick = await dialog.showOpenDialog({ title: 'Open enWriter book (.mwt)',
+        properties: process.platform === 'darwin' ? ['openFile', 'openDirectory'] : ['openDirectory'] });
+      return pick.canceled || !pick.filePaths[0] ? null : selectPackage(pick.filePaths[0]);
+    });
     h('book:open', openBook);
     h('book:close', async () => { await finishSession(); open = null; return true; });
     h('book:rename', renameBook);
     h('book:delete', deleteBook);
     h('book:cover-get', getCover);
     h('book:cover-set', setCover);
-    h('book:reveal', async (id) => { const { book } = await findBook(id); shell.showItemInFolder(book.dir); return true; });
+    h('book:reveal', async (id) => {
+      const book = outside.has(id) ? await selectedBook(id) : (await findBook(id)).book;
+      shell.showItemInFolder(book.dir);
+      return true;
+    });
     h('library:choose-folder', async () => {
       const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
       if (r.canceled || !r.filePaths[0]) return null;

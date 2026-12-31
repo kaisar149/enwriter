@@ -147,7 +147,15 @@ npm run pack    # unpacked app in dist/, no installer
 npm run dist    # installers for the platform you run it on
 ```
 
-The configured targets are NSIS on Windows, DMG on macOS, and AppImage and deb on Linux. The `.mwt` file association is declared for packaged builds. These scripts and targets are configured, but they have not been run while writing this README, so treat installers as untested.
+The configured targets are NSIS on Windows, DMG on macOS, and AppImage and deb on Linux.
+
+### Opening a book package
+
+Choose **Open book…** on Home or in the File menu (Ctrl+O, or Cmd+O on macOS). Select the whole `.mwt` folder. A book outside the active library opens in place. Edits are saved there and the book is not added to your shelves. Use Settings → Backups to restore a backup before editing it.
+
+The Windows installer adds **Open with enWriter** to the Explorer context menu for `.mwt` folders. On Windows 11, check **Show more options**. macOS registers these folders as document packages. Linux builds declare the `application/x-enwriter-book` MIME type. Windows and Linux file managers may still browse the directory on double-click. The in-app picker works independently of shell associations.
+
+Launching enWriter with a book path sends the request to the running window if one exists. To check this after installation, open a book with spaces in its name, type a change, then open a different package from the shell. Confirm only one window is active and reopen the first book to check that the edit was saved.
 
 On Windows and Linux the app downloads spell-check dictionaries on first use of a language; this needs a network connection once. On macOS the system checker picks the language itself, so the US/UK choice does not apply there.
 

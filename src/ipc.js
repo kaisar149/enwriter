@@ -39,6 +39,7 @@ function allow(names, checks = [], bytes = 16384) {
 allow('novel:load chapter:create history:load library:get library:choose-folder library:inspect-folder library:info library:reveal book:close plottr:pick plottr:cancel private:status private:lock private:reset snapshot:list settings:get settings:get-sync spell:info');
 allow('chapter:read chapter:delete book:open book:delete book:cover-get book:reveal snapshot:restore snapshot:remove snapshot:restore-removed snapshot:outline', [id]);
 allow('close-ready window:focus-mode', [bool]);
+allow('book:next-package book:choose-package');
 allow('backup:status backup:create backup:choose backup:local');
 allow('backup:restore backup:verify', [id]);
 allow('backup:configure', [(v) => record(v) && Object.keys(v).length === 3 && require('./backups').validOptions(v)]);

@@ -19,6 +19,16 @@ function applyTheme(pref) {
   nativeTheme.themeSource = THEMES.includes(pref) ? pref : 'dark';
 }
 let lib = null;
+let primary = null;
+function focusPrimary() {
+  if (!lib || !app.isReady()) return; // queued while starting
+  if (!primary || primary.isDestroyed()) { createWindow(); return; }
+  if (primary.isMinimized()) primary.restore();
+  primary.show();
+  primary.focus();
+  primary.webContents.send('book:package-pending');
+}
+const packageQueue = require('./file-open').listen(app, process.argv.slice(process.defaultApp ? 2 : 1), focusPrimary);
 
 // Storage now lives in a library of .mwt packages (see library.js). The existing channels
 // (novel:load, index:write, chapter:*) still work, against whichever book is open.
@@ -27,7 +37,7 @@ function registerIpc() {
   const onBackupWarning = (message) => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send('backup:warning', message);
   };
-  lib = library.create({ app, dialog, shell, writeAtomic, onBackupWarning });
+  lib = library.create({ app, dialog, shell, writeAtomic, onBackupWarning, packageQueue });
   setInterval(() => lib.tick().catch(() => onBackupWarning('Check your backup settings.')), 60000).unref();
   lib.register(ipcMain);
   // Apply the saved theme before any window exists, and again whenever the setting changes.
@@ -245,6 +255,7 @@ function createWindow() {
   });
 
   win.once('ready-to-show', () => win.show());
+  primary = win;
   ipcMain.trust(win.webContents);
   win.loadFile(page);
 
@@ -262,7 +273,7 @@ function createWindow() {
   guardClose({ win, ipcMain, dialog, beforeExit: () => lib.finishSession() });
 }
 
-app.whenReady().then(() => {
+if (packageQueue) app.whenReady().then(() => {
   // Windows/Linux: the app draws its own menu bar. macOS needs a native menu for shortcuts.
   Menu.setApplicationMenu(process.platform === 'darwin'
     ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }])
@@ -272,9 +283,7 @@ app.whenReady().then(() => {
   createWindow();
   // Part 7e: tidy deleted snapshots in the background; never holds up the window.
   lib.startup().catch(() => {});
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
-  });
+  app.on('activate', focusPrimary);
 });
 
 app.on('window-all-closed', () => {

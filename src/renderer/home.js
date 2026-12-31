@@ -232,6 +232,10 @@
       }
     }
     if (lib) {
+      const pick = el('button', 'home-import', 'Open book…');
+      pick.type = 'button';
+      pick.addEventListener('click', () => emw.actions.openPackage());
+      head.append(pick);
       const imp = el('button', 'home-import', 'Import from Plottr…');
       imp.type = 'button';
       imp.addEventListener('click', importPlottr);
@@ -739,6 +743,38 @@
   emw.settings.onChange((key) => { if (key === 'penName' && emw.view() === 'home' && lib) render(); });
 
   emw.actions.newBook = () => newBook(focusedShelfId());
+  // Serialize OS requests with the picker and wait for modal actions to finish.
+  // book.open owns the save checks, recovery dialog and rollback on load failure.
+  let requests = Promise.resolve();
+  async function receive(picker) {
+    do {
+      const modal = document.querySelector('dialog[open]');
+      if (modal) {
+        await new Promise((resolve) => modal.addEventListener('close', resolve, { once: true }));
+        continue;
+      }
+      await writing;
+      let selected;
+      try { selected = await (picker ? window.api.choosePackage() : window.api.nextPackage()); }
+      catch (err) {
+        emw.toast(String(err.message || err).replace(/^Error invoking remote method '[^']*': (Error: )?/, ''), { ms: 9000 });
+        return;
+      }
+      if (!selected) return;
+      if (selected.error) { emw.toast(selected.error, { ms: 9000 }); continue; }
+      if (emw.book.id !== selected.id && !(await emw.book.open(selected.id))) return;
+      if (!selected.external) lastId = selected.id;
+      emw.showView('manuscript');
+      if (selected.external) emw.toast('Editing this book in its original folder outside your library.', { ms: 7000 });
+      if (picker) return;
+    } while (true);
+  }
+  function enqueue(picker) {
+    requests = requests.then(() => receive(picker)).catch(() => emw.toast('The book could not be opened.'));
+    return requests;
+  }
+  emw.actions.openPackage = () => enqueue(true);
+  emw.keys.register({ id: 'openPackage', label: 'Open book', group: 'File', keys: 'Ctrl+O' });
   emw.home = {
     refresh: async () => { await refresh(); if (emw.view() === 'home') render(); },
     // Resolves when every change to the shelves has reached the main process.
@@ -751,5 +787,7 @@
     render();
     await refresh();
     if (emw.view() === 'home') render();
+    window.api.onPackagePending(() => enqueue(false));
+    enqueue(false);
   })();
 })();

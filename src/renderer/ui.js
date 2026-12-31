@@ -157,6 +157,7 @@
   const MENUS = [
     ['File', [
       ['New book (on Home)', 'Ctrl+N', 'newBook'],
+      ['Open book…', 'Ctrl+O', 'openPackage'],
       ['New chapter', 'Ctrl+N', 'newChapter'],
       ['New scene', 'Ctrl+Shift+N', 'newScene'],
       ['Save and snapshot', 'Ctrl+S', 'save'],
