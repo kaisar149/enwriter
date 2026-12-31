@@ -11,7 +11,7 @@
 }
 #compile button:enabled:hover { border-color:var(--accent-edge); }
 #compile button:disabled { opacity:.45; cursor:default; }
-#compile-save:enabled { background:var(--accent); color:var(--accent-ink); }
+#compile-docx:enabled { background:var(--accent); color:var(--accent-ink); }
 #compile :focus-visible { outline:2px solid var(--accent-edge); outline-offset:2px; }
 .compile-grid { display:grid; grid-template-columns:42% 58%; min-height:0; flex:1; }
 .compile-grid section { padding:18px; overflow:auto; overflow-wrap:anywhere; }

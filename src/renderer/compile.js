@@ -7,6 +7,8 @@
   const grid = dialog.querySelector('.compile-grid');
   const status = get('status');
   const save = get('save');
+  const docx = get('docx');
+  let manuscript;
   const review = get('review');
   const preview = get('preview');
   const checks = ['title', 'number', 'titles'];
@@ -25,6 +27,9 @@
     const selected = chapters.flatMap(ch => ch.scenes.filter(s => s.included));
     preview.textContent = get('warnings').textContent = '';
     save.disabled = true;
+    manuscript = null;
+    docx.disabled = true;
+    docx.hidden = presets.layout().base === 'ebook';
     review.disabled = !selected.length;
     status.textContent = selected.length ? selected.length + ' selected · Preview to count words' : 'Select at least one scene.';
     const settings = { ...options(), ...presets.settings() };
@@ -112,18 +117,26 @@
     grid.inert = active;
     review.disabled = active;
     save.disabled = active || !preview.textContent;
+    docx.disabled = active || !manuscript;
     get('close').textContent = active ? 'Cancel' : 'Close';
     if (active) get('close').focus();
   }
 
-  async function run(saving) {
+  async function run(format) {
     if (job) return;
-    if (!saving) preview.textContent = get('warnings').textContent = '';
+    if (!format) {
+      manuscript = null;
+      preview.textContent = get('warnings').textContent = '';
+    }
     const current = job = new AbortController();
     const { signal } = current;
     busy(true);
     try {
-      if (saving) {
+      if (format === 'docx') {
+        status.textContent = 'Saving DOCX…';
+        const ok = await api.saveDocx(bookId, manuscript);
+        status.textContent = ok ? 'DOCX saved.' : 'Save cancelled.';
+      } else if (format === 'html') {
         status.textContent = 'Saving proof…';
         const ok = await api.saveProof(bookId, preview.textContent);
         status.textContent = ok ? 'Proof saved.' : 'Save cancelled.';
@@ -140,6 +153,11 @@
         }, signal, (i, n) => { status.textContent = 'Reading scene ' + i + ' of ' + n; });
         signal.throwIfAborted();
         preview.textContent = model.proof(result);
+        manuscript = result.layout.base === 'ebook' ? null : {
+          bookTitle: emw.book.title, title: result.title, front: result.front, back: result.back,
+          layout: result.layout, chapters: result.chapters.map(({ heading, scenes }) =>
+            ({ heading, scenes: scenes.map(({ html }) => ({ html })) }))
+        };
         get('warnings').textContent = result.warnings.join('\n');
         status.textContent = result.chapters.length + ' chapters · ' + result.words.toLocaleString() + ' manuscript words';
       }
@@ -148,11 +166,12 @@
     } finally {
       job = null;
       busy(false);
-      if (dialog.open) (saving || !preview.textContent ? review : save).focus();
+      if (dialog.open) (format || !preview.textContent ? review : save).focus();
     }
   }
-  review.onclick = () => run(false);
-  save.onclick = () => run(true);
+  review.onclick = () => run();
+  save.onclick = () => run('html');
+  docx.onclick = () => run('docx');
   function cancel() {
     if (!job) return dialog.close();
     job.abort();
@@ -162,6 +181,7 @@
   dialog.oncancel = e => { e.preventDefault(); cancel(); };
   dialog.onclose = () => {
     presets.close();
+    manuscript = null;
     preview.textContent = get('warnings').textContent = '';
     get('tree').replaceChildren();
     get('front').value = get('back').value = '';

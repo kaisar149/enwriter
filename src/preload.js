@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('api', {
   historyLoad: () => ipcRenderer.invoke('history:load'),
   historyExport: (opts) => ipcRenderer.invoke('history:export', opts),
   saveProof: (bookId, text) => ipcRenderer.invoke('compile:proof', bookId, text),
+  saveDocx: (bookId, model) => ipcRenderer.invoke('compile:docx', bookId, model),
   cancelProof: () => ipcRenderer.invoke('compile:cancel'),
   createChapter: () => ipcRenderer.invoke('chapter:create'),
   deleteChapter: (id) => ipcRenderer.invoke('chapter:delete', id),

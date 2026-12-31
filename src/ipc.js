@@ -43,6 +43,11 @@ allow('book:next-package book:choose-package');
 allow('backup:status backup:create backup:choose backup:local');
 allow('compile:cancel');
 allow('compile:proof', [id, string(32 * MiB)], 32 * MiB);
+allow('compile:docx', [id, v => record(v) && record(v.layout) && ['standard','reading'].includes(v.layout.base) &&
+  [v.title, v.bookTitle, v.front, v.back].every(string(20000)) &&
+  Array.isArray(v.chapters) && v.chapters.length > 0 && v.chapters.every(ch =>
+    record(ch) && string(20000)(ch.heading) && Array.isArray(ch.scenes) && ch.scenes.length > 0 &&
+    ch.scenes.every(scene => record(scene) && string(32 * MiB)(scene.html)))], 64 * MiB);
 allow('backup:restore backup:verify', [id]);
 allow('backup:configure', [(v) => record(v) && Object.keys(v).length === 3 && require('./backups').validOptions(v)]);
 allow('spell:replace', [string(100)]);

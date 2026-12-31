@@ -75,7 +75,7 @@ async function run() {
   const lib = create({
     app: { getPath: (key) => key === 'userData' ? root : path.join(root, key), getVersion: () => '0.9.0' },
     shell: { showItemInFolder() {} },
-    dialog: { showSaveDialog: async () => ({ filePath: path.join(root, 'proof.html') }) }, packageQueue,
+    dialog: { showSaveDialog: async opts => ({ filePath: path.join(root, 'proof.' + opts.filters[0].extensions[0]) }) }, packageQueue,
     async writeAtomic(file, ...args) {
       if (failSave && path.basename(file) === 'scene1.html') throw Error('Simulated scene write failure');
       return writeAtomic(file, ...args);
@@ -133,7 +133,24 @@ async function run() {
   assert.match(await editorHtml(), /Unsaved first manuscript/);
   assert.equal(BrowserWindow.getAllWindows().length, 1);
   await win.webContents.executeJavaScript('(' + checkCompilation.toString() + ')()');
+  // Drive native keyboard activation even when the smoke window is hidden.
+  const keyboard = win.webContents.debugger;
+  keyboard.attach();
+  try {
+    for (const [key, windowsVirtualKeyCode] of [['Tab', 9], ['Enter', 13]]) {
+      for (const type of ['keyDown', 'keyUp']) {
+        const text = type === 'keyDown' && key === 'Enter' ? '\r' : '';
+        await keyboard.sendCommand('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode, text });
+      }
+      if (key === 'Tab') assert.equal(await win.webContents.executeJavaScript('document.activeElement.id'), 'compile-docx');
+    }
+  } finally { keyboard.detach(); }
+  await win.webContents.executeJavaScript('(' + finishCompilation.toString() + ')()');
   assert.match(fs.readFileSync(path.join(root, 'proof.html'), 'utf8'), /Fresh manuscript text/);
+  const zip = await require('jszip').loadAsync(fs.readFileSync(path.join(root, 'proof.docx')));
+  const documentXml = await zip.file('word/document.xml').async('string');
+  assert.match(documentXml, /Final scene\.[\s\S]+Fresh manuscript text/);
+  assert.doesNotMatch(documentXml, /Omitted|Middle/);
   await win.webContents.executeJavaScript('(' + checkPresets.toString() + ')(false)');
   const result = await win.webContents.executeJavaScript('(' + exercise.toString() + ')()');
   assert.ok(result.settings);
@@ -183,6 +200,20 @@ async function checkCompilation() {
     throw Error('Stale preview: ' + get('preview').textContent);
   get('save').click();
   await wait(() => get('status').textContent === 'Proof saved.');
+  const docx = get('docx');
+  if (docx.disabled || docx.innerText !== 'Save DOCX…') throw Error('DOCX state or name');
+  get('save').focus();
+  window.finishExportTest = { get, wait, store, ending, third, open };
+}
+async function finishCompilation() {
+  const { get, wait, store, ending, third, open } = window.finishExportTest;
+  delete window.finishExportTest;
+  const docx = get('docx');
+  await wait(() => get('status').textContent === 'DOCX saved.');
+  if (document.activeElement !== get('review')) throw Error('Missing focus after export');
+  get('title').click();
+  if (!docx.disabled) throw Error('Stale DOCX selection');
+  get('title').click();
   get('close').click();
   await new Promise(resolve => setTimeout(resolve, 60));
   if (store.data.chapters[0].id !== 'chapter' || !store.deleteScene(ending)) throw Error('Changed editor order or failed deletion');
@@ -234,6 +265,7 @@ async function checkPresets(restarted) {
     set('preset-paper', 'A4');
     set('preset-spacing', '2');
     set('compile-preset', 'ebook');
+    if (!byId('compile-docx').hidden) throw Error('DOCX offered for ebook');
     if (byId('preset-paper') || byId('preset-pages') || !byId('preset-gap')) throw Error('Invalid ebook controls');
     set('compile-preset', 'reading');
     if (byId('preset-paper').value !== 'A4' || byId('preset-spacing').value !== '2') throw Error('Lost print draft');

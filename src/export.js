@@ -28,19 +28,21 @@ async function saveExport(file, input, exporter, signal) {
 function registerExport(handle, dialog, shell, requireOpen) {
   let job;
   handle('compile:cancel', () => { job?.abort(); });
-  handle('compile:proof', async (bookId, text) => {
+  handle('compile:proof', (id, text) => save(id, text, proof, 'html', 'Manuscript proof', 'HTML text proof'));
+  handle('compile:docx', (id, model) => save(id, model, require('./docx'), 'docx', 'Manuscript', 'Word document'));
+  async function save(bookId, input, exporter, ext, name, label) {
     const book = requireOpen();
-    if (job || book.key !== bookId || !text.trim()) throw Error('Cannot export this selection');
+    if (job || book.key !== bookId || (exporter === proof && !input.trim())) throw Error('Cannot export this selection');
     job = new AbortController();
     const { signal } = job;
     try {
       const { canceled, filePath } = await dialog.showSaveDialog({
-        title: 'Save manuscript proof', defaultPath: 'Manuscript proof.html',
-        filters: [{ name: 'HTML text proof', extensions: ['html'] }],
+        title: 'Save ' + label, defaultPath: name + '.' + ext,
+        filters: [{ name: label, extensions: [ext] }],
         properties: ['showOverwriteConfirmation']
       });
       if (canceled || !filePath) return false;
-      const file = /\.html$/i.test(filePath) ? filePath : filePath + '.html';
+      const file = filePath.toLowerCase().endsWith('.' + ext) ? filePath : filePath + '.' + ext;
       const parent = await fs.realpath(path.dirname(file));
       if (parent.split(path.sep).some(part => /\.mwt$/i.test(part))) throw Error('Choose a destination outside a book');
       const existing = await fs.lstat(file).catch(err => {
@@ -54,13 +56,13 @@ function registerExport(handle, dialog, shell, requireOpen) {
         if (answer.response !== 1) return false;
       }
       if (requireOpen() !== book) return false;
-      await saveExport(file, text, proof, signal);
+      await saveExport(file, input, exporter, signal);
       shell.showItemInFolder(file);
       return true;
     } catch (err) {
       if (signal.aborted) return false;
       throw err;
     } finally { job = null; }
-  });
+  }
 }
 module.exports = { registerExport, saveExport, proof };

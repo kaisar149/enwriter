@@ -403,7 +403,7 @@
           <div id="preset-fields"></div>
         </details>
         <div class="compile-options">
-          <label><input id="compile-title" type="checkbox"> Book title</label>
+          <label><input id="compile-title" type="checkbox"> Book title (title page in DOCX)</label>
           <label><input id="compile-number" type="checkbox"> Number chapters</label>
           <label><input id="compile-titles" type="checkbox"> Chapter titles</label>
         </div>
@@ -416,6 +416,7 @@
         <div id="preset-sample" tabindex="0" role="region" aria-label="Layout sample"></div>
         <h3>Text proof</h3>
         <p>The HTML proof saves plain text and scene breaks. It omits page layout and styling.</p>
+        <p>DOCX uses a print preset and keeps emphasis, links and line breaks. Images are omitted.</p>
         <div id="compile-warnings"></div>
         <article id="compile-preview" tabindex="0" aria-label="Manuscript preview"></article>
       </section>
@@ -424,6 +425,7 @@
       <span id="compile-status" role="status"></span>
       <button id="compile-review">Preview</button>
       <button id="compile-save" disabled>Save HTML proof…</button>
+      <button id="compile-docx" disabled>Save DOCX…</button>
     </footer>
   </dialog>
 </body>
