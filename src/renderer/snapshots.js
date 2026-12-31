@@ -21,7 +21,6 @@
     if (text !== undefined) n.textContent = text;
     return n;
   };
-  const failSafe = async (fn) => { try { await fn(); } catch { /* one failing hook must not stop the others */ } };
   const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
   const clip = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
   const errText = (err) => (err && err.message ? String(err.message).replace(/^Error invoking remote method '[^']*': (Error: )?/, '') : '');
@@ -226,9 +225,7 @@
   // ---- saving -----------------------------------------------------------------------------------------
   // Everything pending is written before the copy, so the snapshot holds what is on screen.
   async function settle() {
-    await failSafe(() => emw.actions.flush && emw.actions.flush());
-    for (const f of emw.flushHooks) await failSafe(f);
-    if (emw.outbox.size && !(await emw.outbox.drain())) throw new Error('Your latest changes could not be saved, so nothing was done');
+    if (!(await emw.book.flushPending())) throw new Error('Your latest changes could not be saved, so nothing was done');
   }
 
   async function saveSnapshot({ label = '', named = false } = {}) {

@@ -37,8 +37,30 @@ test('refuses damaged, unrelated and oversized files; ignores fake images', () =
   assert.equal(plottr.imageOf({ images: { 1: { data: 'data:image/png;base64,PHN2Zz4=' } } }, 1), null);
 });
 
-test('import makes one new book; a failed one leaves nothing; the file is untouched', async () => {
+test('EW-001: Plottr import preserves unrelated .import- folders', async (t) => {
+  const { root, libDir, launch } = await setup();
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const folder = path.join(libDir, '.import-research');
+  const notes = path.join(folder, 'notes.txt');
+  await fs.mkdir(folder, { recursive: true });
+  await fs.writeFile(notes, 'keep me');
+  const file = path.join(root, 'example.pltr');
+  await fs.writeFile(file, JSON.stringify(fixture()));
+  const h = launch({ showOpenDialog: async () => ({ filePaths: [file] }) });
+  await h['plottr:pick']();
+  assert.equal((await h['plottr:import']('1', {})).title, 'Made Up');
+  const names = await fs.readdir(libDir);
+  assert.ok(names.includes('.import-research'), 'Import deleted an unrelated folder');
+  assert.equal(await fs.readFile(notes, 'utf8'), 'keep me');
+});
+
+test('EW-001: failed import and retry preserve another import and the source file', async (ctx) => {
   const t = await setup();
+  ctx.after(() => fs.rm(t.root, { recursive: true, force: true }));
+  const other = '.import-41916713-9fb2-4b14-9bbb-461a25450a23';
+  const notes = path.join(t.libDir, other, 'notes.txt');
+  await fs.mkdir(path.dirname(notes), { recursive: true });
+  await fs.writeFile(notes, 'in progress');
   const file = path.join(t.root, 'f.pltr');
   const source = JSON.stringify(fixture());
   await fs.writeFile(file, source);
@@ -51,9 +73,12 @@ test('import makes one new book; a failed one leaves nothing; the file is untouc
   }).register({ handle: (n, f) => { h[n] = (...a) => f(null, ...a); }, on() {} });
   await h['plottr:pick']();
   await assert.rejects(h['plottr:import']('1', {}), /disk full/);
-  assert.deepEqual((await fs.readdir(t.libDir)).filter((n) => /mwt|import/.test(n)), []);
+  assert.deepEqual((await fs.readdir(t.libDir)).filter((n) => /mwt|import/.test(n)), [other]);
+  assert.equal(await fs.readFile(notes, 'utf8'), 'in progress');
   fail = false;
   await h['plottr:import']('1', {});
   assert.deepEqual((await h['library:get']()).books.map((b) => b.title), ['Made Up']);
+  assert.deepEqual((await fs.readdir(t.libDir)).filter((n) => n.startsWith('.import-')), [other]);
+  assert.equal(await fs.readFile(notes, 'utf8'), 'in progress');
   assert.equal(await fs.readFile(file, 'utf8'), source);
 });

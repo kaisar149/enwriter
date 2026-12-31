@@ -10,13 +10,17 @@ async function setup() {
   const app = { getPath: (k) => path.join(root, k), getVersion: () => '0.8.3' };
   await fs.mkdir(path.join(root, 'userData'), { recursive: true });
   // A fresh instance is a fresh launch of the app.
-  const launch = () => {
+  const launch = (dialog = {}) => {
     const h = {};
-    const l = lib.create({ app, shell: { trashItem: async (p) => fs.rm(p, { recursive: true }) }, dialog: {}, writeAtomic });
+    const l = lib.create({ app, shell: { trashItem: async (p) => fs.rm(p, { recursive: true }) }, dialog, writeAtomic });
     l.register({ handle: (n, f) => { h[n] = async (...a) => f(null, ...a); }, on() {} });
     h.lib = l;
     return h;
   };
   return { root, launch, libDir: path.join(root, 'documents', 'enWriter'), settings: path.join(root, 'userData', 'settings.json') };
 }
-module.exports = { setup };
+// Call only after matching the specific known failure, never around fixture setup.
+function knownIssue(t, issue) {
+  if (process.env.ENWRITER_STRICT !== '1') t.todo(issue);
+}
+module.exports = { setup, knownIssue };

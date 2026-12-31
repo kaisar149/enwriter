@@ -16,15 +16,28 @@
   let upgraded = false;
   const listeners = [];
 
-  const failSafe = async (fn) => { try { await fn(); } catch { /* one failing hook must not block the switch */ } };
+  // Only view listeners are optional. Save hooks must report failures.
+  const failSafe = async (fn) => { try { await fn(); } catch { /* continue refreshing other views */ } };
+
+  async function flushPending() {
+    let ok = true;
+    const save = async (fn) => {
+      try { if (await fn() === false) ok = false; }
+      catch { ok = false; }
+    };
+    // Note previews can dirty the book index, so flush the editor and index last.
+    for (const f of emw.flushHooks) await save(f);
+    if (emw.actions.flush) await save(() => emw.actions.flush());
+    if (ok && emw.outbox.size) await save(() => emw.outbox.drain());
+    // A hook may have received fresh input while a later save awaited disk I/O.
+    return ok && !emw.outbox.size && !emw.flushHooks.some((f) => f.pending?.());
+  }
 
   // Everything that writes to the currently open book, finished before we leave it.
   // False means something is still unsaved, and we must not leave.
   async function settle() {
-    await failSafe(() => emw.actions.flush && emw.actions.flush());
-    for (const f of emw.flushHooks) await failSafe(f);
-    const ok = !emw.outbox.size || await emw.outbox.drain();
-    if (!ok) emw.toast('Your latest changes are not saved yet, so the book was left open.', { ms: 8000, action: { label: 'Retry', run: () => emw.outbox.drain() } });
+    const ok = await flushPending();
+    if (!ok) emw.toast('Your latest changes are not saved yet, so the book was left open.', { ms: 8000, action: { label: 'Retry', run: settle } });
     return ok;
   }
 
@@ -35,6 +48,7 @@
   }
 
   const book = {
+    flushPending,
     get id() { return id; },
     get title() { return (emw.store && emw.store.data && emw.store.data.title) || ''; },
     // true when loading the book had to upgrade its data (so the caller knows it is worth saving)
@@ -83,7 +97,12 @@
       busy = true;
       try {
         if (!(await settle())) return false;
-        try { await window.api.closeBook(); } catch { /* ignore */ }
+        try {
+          if (await window.api.closeBook() === false) return false;
+        } catch {
+          emw.toast('Could not close the book. Please try again.');
+          return false;
+        }
         emw.store.load({});
         upgraded = false;
         id = null;

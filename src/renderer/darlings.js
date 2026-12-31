@@ -23,7 +23,6 @@
   const clip = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
   const fmtDate = (t) => (t ? new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
   const sceneName = (s) => s.title.trim() || 'Untitled scene';
-  const failSafe = (fn) => { try { return fn(); } catch { return undefined; } };
 
   // ---- going places -------------------------------------------------------------------
   let filter = '';
@@ -69,16 +68,11 @@
 
   // Items that point at files (scenes, notes, thumbnails) keep them where they are, so sending
   // only has to be sure the latest text is on disk.
-  async function settleFiles() {
-    try { await emw.actions.flush?.(); } catch { /* ignore */ }
-    for (const f of emw.flushHooks) await failSafe(f);
-    return !emw.outbox.size || emw.outbox.drain();
-  }
 
   async function send(kind, id, opts = {}) {
     if (kind === 'chapter' && S.data.chapters.length <= 1) { emw.toast('A novel needs at least one chapter'); return null; }
     if (kind === 'plotline' && S.data.plotlines.length <= 1) { emw.toast('Keep at least one plotline'); return null; }
-    if (!(await settleFiles())) { emw.toast('Your latest changes are not saved yet, so nothing was moved'); return null; }
+    if (!(await emw.book.flushPending())) { emw.toast('Your latest changes are not saved yet, so nothing was moved'); return null; }
     const did = S.sendToDarlings(kind, id, opts);
     if (!did) { emw.toast('That could not be sent to Darlings'); return null; }
     const rec = S.findDarling(did);

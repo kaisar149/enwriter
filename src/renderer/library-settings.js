@@ -124,10 +124,11 @@
       // Leave the open book first: its pending text is saved, and nothing writes to the library
       // while it is being copied or switched.
       working(mode === 'move' ? 'Moving your books…' : 'Switching library…');
-      try { if (emw.book && emw.book.id) await emw.book.close(); } catch { /* the main process re-checks everything */ }
-
       let result;
-      try { result = await window.api.applyLibraryFolder(mode); }
+      try {
+        if (emw.book?.id && !(await emw.book.close())) return;
+        result = await window.api.applyLibraryFolder(mode);
+      }
       catch (err) {
         dlg.close();
         await message('Nothing was changed', plain(err, 'The library could not be changed. Your books are where they were.'));

@@ -649,12 +649,13 @@ function create({ app, dialog, shell, writeAtomic }) {
     const root = await libraryRoot();
     if (!canWrite((await readLibrary(root)).lib)) throw new Error('The library file cannot be read, so no book was created.');
     const { index, files } = plottr.convert(from.j, book.id, book.title, thumbs && typeof thumbs === 'object' ? thumbs : {});
-    for (const n of await fs.readdir(root)) if (n.startsWith('.import-')) await fs.rm(path.join(root, n), { recursive: true, force: true });
     const id = randomUUID();
     let dir = path.join(root, '.import-' + id);
+    // Only roll back a directory we created. A matching name alone proves no ownership.
+    await fs.mkdir(dir);
     try {
-      await fs.mkdir(path.join(dir, 'Files'), { recursive: true });
-      await fs.mkdir(path.join(dir, 'Meta'), { recursive: true });
+      await fs.mkdir(path.join(dir, 'Files'));
+      await fs.mkdir(path.join(dir, 'Meta'));
       for (const [key, text] of Object.entries(files)) await writeAtomic(path.join(dir, 'Files', key + '.html'), text);
       await writeAtomic(path.join(dir, 'book.json'), JSON.stringify(index, null, 2));
       await writeInfo(dir, id);

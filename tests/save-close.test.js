@@ -20,11 +20,17 @@ test('a failed write stays unsaved until it succeeds', async () => {
   assert.equal(outbox.size, 0);
 });
 
-test('newer text put during a write is not discarded', async () => {
-  outbox.put('k', async () => { outbox.put('k', async () => {}, 'new'); }, 'old');
-  await outbox.drain();
+test('EW-003: a failed replacement stays queued until the next retry', async () => {
+  let attempts = 0;
+  outbox.put('k', async () => {
+    outbox.put('k', async () => { if (++attempts === 1) throw Error('disk full'); }, 'new');
+  }, 'old');
+  assert.equal(await outbox.drain(), false);
   assert.equal(outbox.peek('k'), 'new');
-  outbox.clear();
+  assert.equal(attempts, 1);
+  assert.equal(await outbox.drain(), true);
+  assert.equal(attempts, 2);
+  assert.equal(outbox.size, 0);
 });
 
 // The timeout is generous so a busy machine cannot turn a prompt reply into a "slow" one.

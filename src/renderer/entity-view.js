@@ -298,13 +298,14 @@
     function flushContent() {
       clearTimeout(saveTimer);
       if (!dirty || !contentId) return;
-      dirty = false;
       const id = contentId, html = mini.html();
       emw.outbox.put('file:' + id, () => window.api.writeChapter(id, html), html);
       if (kind === 'notes') S.setQuiet(kind, id, { preview: mini.text().replace(/\s+/g, ' ').trim().slice(0, 120) });
+      dirty = false;
       return emw.outbox.drain();
     }
     function scheduleContentSave() { dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(flushContent, 700); }
+    flushContent.pending = () => dirty;
     emw.flushHooks.push(flushContent);
 
     async function loadContent(e) {

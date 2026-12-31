@@ -10,11 +10,15 @@
 
   async function attempt() {
     let ok = true;
-    for (const [key, entry] of [...entries]) {
-      try {
-        await entry.run();
-        if (entries.get(key) === entry) entries.delete(key);
-      } catch { ok = false; }
+    // Include edits queued during I/O, but leave failures for the retry timer.
+    while (ok && entries.size) {
+      for (const [key, entry] of [...entries]) {
+        if (entries.get(key) !== entry) continue;
+        try {
+          await entry.run();
+          if (entries.get(key) === entry) entries.delete(key);
+        } catch { ok = false; }
+      }
     }
     clearTimeout(timer);
     if (ok) {

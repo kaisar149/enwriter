@@ -50,6 +50,7 @@
       try { await window.api.setSetting(k, v); if (pending[k] === v) delete pending[k]; }
       catch { emw.toast('Could not save that setting. It will be tried again.'); }
     }
+    return Object.keys(pending).length === 0;
   }
 
   function set(key, value) {
@@ -63,6 +64,7 @@
 
   function reset(keys) { keys.forEach((k) => set(k, clone(DEFAULTS[k]))); }
 
+  flush.pending = () => Object.keys(pending).length > 0;
   emw.flushHooks.push(flush);
 
   emw.settings = {

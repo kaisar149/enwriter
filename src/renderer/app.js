@@ -54,7 +54,10 @@
   const curDoc = () => (curId ? S.doc(curId) : null);                     // the scene in the editor
   const viewId = () => curId || curChapterId;                              // scene or chapter overview
   const viewDoc = () => { const id = viewId(); return id ? S.doc(id) : null; };
-  const setSaveState = (t) => { stSave.textContent = t; };
+  const setSaveState = (t) => {
+    const pending = dirtyText || dirtyIndex || emw.outbox.size;
+    stSave.textContent = t === 'Saved' && pending ? 'Saving…' : t;
+  };
 
   // ---- the chapter and scene tree --------------------------------------------
   function row(kind, item, chapter) {
@@ -212,14 +215,15 @@
     if (dirtyIndex) { dirtyIndex = false; emw.outbox.put('index', () => window.api.writeIndex(S.data)); }
     if (!had) return true;
     const ok = await emw.outbox.drain();
-    if (ok && !dirtyText && !dirtyIndex) setSaveState('Saved');
-    return ok;
+    const saved = ok && !dirtyText && !dirtyIndex && !emw.outbox.size;
+    if (saved) setSaveState('Saved');
+    return saved;
   }
 
   // Typing stays instant; counting and disk work happen after a pause.
   function scheduleSave() {
     if (frozen) return;
-    if (!dirtyText && !dirtyIndex) setSaveState('Saving…');
+    setSaveState('Saving…');
     clearTimeout(timer);
     timer = setTimeout(() => {
       if (dirtyText) { recount(); dirtyIndex = true; updateCounts(); syncDropcap(); }
@@ -537,9 +541,7 @@
   window.api.onBeforeClose(async () => {
     let ok = false;
     try {
-      ok = await flush();
-      for (const f of emw.flushHooks) await f();
-      ok = (await emw.outbox.drain()) && ok;
+      ok = await emw.book.flushPending();
     } catch { ok = false; }
     window.api.closeReady(ok);
   });

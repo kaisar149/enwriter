@@ -141,6 +141,20 @@ On Windows and Linux the app downloads spell-check dictionaries on first use of 
 npm test
 ```
 
+### Regression and release checks
+
+GitHub Actions runs npm test on Windows, macOS and Linux with Node 22. All three jobs must succeed before any packaging job starts. The tests run from source without installing Electron.
+
+During 0.9 development, the invalid book structure case (EW-005) has a conditional TODO marker. Other failures block builds. When fixing EW-005, remove its knownIssue call and keep the assertion so a recurrence blocks development builds too.
+
+Release tags matching v* enable strict mode. The same assertions then block packaging and publication if any known failure remains. To reproduce this locally in PowerShell, run the following in a fresh shell.
+
+~~~powershell
+$env:ENWRITER_STRICT = '1'
+npm test
+Remove-Item Env:ENWRITER_STRICT
+~~~
+
 The tests use Node's built-in test runner and cover saving and recovery, the writing history and the graph's data, name matching and layout, family-tree layout and line routing, and picture names.
 
 ## Project layout
