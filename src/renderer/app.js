@@ -547,28 +547,6 @@
   });
   emw.onView(updateFooter);
 
-  // ---- one-time upgrade: chapter text becomes a first scene ---------------------------------
-  // Order matters so no text is ever lost: copy into the new scene files first, and only then
-  // save the index that points at them. The old chapter file is left on disk as a backup.
-  async function migrateChapterText() {
-    const todo = S.migrationCandidates();
-    if (!todo) return;
-    try {
-      const items = [];
-      for (const { id, words } of todo) {
-        const html = await window.api.readChapter(id);
-        if (html.trim() || words > 0) items.push({ chapterId: id, html });
-      }
-      const made = S.migrateChapters(items);
-      await Promise.all(made.map((m) => window.api.writeChapter(m.sceneId, m.html, null, 'baseline')));
-      await window.api.writeIndex(S.data);
-    } catch {
-      // Nothing was saved, so the old files are intact: reload them and try again next launch.
-      S.load(await window.api.loadNovel());
-      emw.toast('Could not upgrade your chapters yet. Your text is untouched.');
-    }
-  }
-
   // ---- start ---------------------------------------------------------------------------------
   // Runs after the store was reset for a different book (or emptied, when id is null).
   // Everything this file remembers about the previous book is dropped first.
@@ -588,7 +566,6 @@
     loadCollapsed();
     setSaveState('Saved');
     if (!bookId) { listEl.replaceChildren(); novelTitleEl.value = ''; return; }
-    await migrateChapterText();
     novelTitleEl.value = S.data.title;
     let last = '';
     try { last = localStorage.getItem(emw.book.key('last')) || ''; } catch { /* ignore */ }

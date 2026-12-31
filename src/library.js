@@ -22,7 +22,7 @@ const { bodyFor, picture, MAX_BODY } = require('./content');
 const { buildReport } = require('./history-report');
 const { textOfHtml } = require('./renderer/history/text');
 
-const FORMAT_VERSION = 1;
+const { FORMAT_VERSION, SCHEMA, validateBook, encodeBook, upgradeBook } = require('./book-schema');
 const ID_RE = /^[\w-]+$/;
 const EXT = '.mwt';
 
@@ -321,7 +321,11 @@ function create({ app, dialog, shell, writeAtomic }) {
   // null when the book can be opened; otherwise why not.
   async function bookProblem(dir) {
     const r = await inspectJson(path.join(dir, 'book.json'));
-    if (r.status === 'ok') return null;
+    if (r.status === 'ok') {
+      try { validateBook(r.data); }
+      catch (err) { if (err.code === 'INVALID_BOOK') return 'invalid'; throw err; }
+      return null;
+    }
     if (r.status === 'missing' && !(await hasContent(dir))) return null;
     return r.status;
   }
@@ -359,7 +363,7 @@ function create({ app, dialog, shell, writeAtomic }) {
 
   // ---- project snapshots (part 7e) ------------------------------------------------------------
   // Everything about snapshots lives in snapshots.js; it only needs to know where the open book is.
-  const snaps = snapshotsModule.create({ getDir: () => requireOpen().dir, shell, writeAtomic, checkVersion });
+  const snaps = snapshotsModule.create({ getDir: () => requireOpen().dir, shell, writeAtomic });
   // While a restore swaps the files, writes from the renderer are dropped rather than landing mid-swap.
   const writesPaused = () => snaps.isRestoring();
 
@@ -390,7 +394,11 @@ function create({ app, dialog, shell, writeAtomic }) {
       if (!valid(info)) { unidentified++; continue; }
       let newer = false;
       try { checkVersion(info, ent.name); } catch { newer = true; }
-      const book = newer ? null : await readJson(path.join(dir, 'book.json'));
+      let book = newer ? null : await readJson(path.join(dir, 'book.json'));
+      if (book) {
+        try { validateBook(book); }
+        catch (err) { newer = err.code === 'NEWER_FORMAT'; book = null; }
+      }
       let hasCover = false;
       try { await fs.access(path.join(dir, 'Meta', 'cover.webp')); hasCover = true; } catch { /* none */ }
       // Shown on the Home cover on hover. Words are the sum of the scenes (older saves kept them
@@ -612,8 +620,8 @@ function create({ app, dialog, shell, writeAtomic }) {
   }
 
   function newBookData(title) {
-    const first = { id: randomUUID(), title: 'Chapter 1', words: 0, synopsis: '' };
-    return { first, index: { title, chapters: [first] } };
+    const first = { id: randomUUID(), title: 'Chapter 1', synopsis: '', scenes: [] };
+    return { first, index: { schema: SCHEMA, title, chapters: [first] } };
   }
 
   async function writeInfo(dir, bookId, created) {
@@ -635,7 +643,7 @@ function create({ app, dialog, shell, writeAtomic }) {
     await fs.mkdir(path.join(dir, 'Meta'), { recursive: true });
     const { first, index } = newBookData(clean);
     await writeAtomic(path.join(dir, 'Files', first.id + '.html'), '');
-    await writeAtomic(path.join(dir, 'book.json'), JSON.stringify(index, null, 2));
+    await writeAtomic(path.join(dir, 'book.json'), encodeBook(index));
     await writeInfo(dir, id);
     const { lib } = await readLibrary(root);
     reconcile(lib, await scanBooks(root));
@@ -668,6 +676,8 @@ function create({ app, dialog, shell, writeAtomic }) {
     const root = await libraryRoot();
     if (!canWrite((await readLibrary(root)).lib)) throw new Error('The library file cannot be read, so no book was created.');
     const { index, files } = plottr.convert(from.j, book.id, book.title, thumbs && typeof thumbs === 'object' ? thumbs : {});
+    if (!index.chapters.length) index.chapters.push(newBookData(book.title).first);
+    validateBook(index);
     const id = randomUUID();
     let dir = path.join(root, '.import-' + id);
     // Only roll back a directory we created. A matching name alone proves no ownership.
@@ -676,7 +686,7 @@ function create({ app, dialog, shell, writeAtomic }) {
       await fs.mkdir(path.join(dir, 'Files'));
       await fs.mkdir(path.join(dir, 'Meta'));
       for (const [key, text] of Object.entries(files)) await writeAtomic(path.join(dir, 'Files', key + '.html'), bodyFor(key, text));
-      await writeAtomic(path.join(dir, 'book.json'), JSON.stringify(index, null, 2));
+      await writeAtomic(path.join(dir, 'book.json'), encodeBook(index));
       await writeInfo(dir, id);
       const dest = path.join(root, await uniqueFolder(root, book.title));
       await fs.rename(dir, dest);
@@ -699,9 +709,10 @@ function create({ app, dialog, shell, writeAtomic }) {
     const clean = String(title || '').trim().slice(0, 200);
     if (!clean) throw new Error('A book needs a title');
     if (await bookProblem(book.dir)) throw new Error(problemText);
-    const data = (await readJson(path.join(book.dir, 'book.json'))) || {};
+    const data = await readJson(path.join(book.dir, 'book.json'));
+    validateBook(data);
     data.title = clean;
-    await writeAtomic(path.join(book.dir, 'book.json'), JSON.stringify(data, null, 2));
+    await writeAtomic(path.join(book.dir, 'book.json'), encodeBook(data));
     // Move the folder too, unless the name would not change.
     let dir = book.dir;
     if (open && open.id === id) await closeHistory();
@@ -761,14 +772,12 @@ function create({ app, dialog, shell, writeAtomic }) {
   async function openBook(id) {
     const { book } = await findBook(id, { allowOpen: true });
     await checkTree(book.dir);
-    const info = await readJson(path.join(book.dir, 'Meta', 'info.json'));
-    checkVersion(info, book.folder);
+    // The library scan also checks the fallback identity when info.json is damaged.
+    if (book.newerFormat) throw Object.assign(new Error('This book needs a newer version of enWriter.'), { code: 'NEWER_FORMAT' });
     // A restore that was interrupted (crash, power cut) is finished before anything is read.
-    try { await snaps.recover(book.dir); } catch { /* the book is opened as it is; nothing is made worse */ }
+    await snaps.recover(book.dir);
     const reason = await bookProblem(book.dir);
     if (reason) return { id: book.id, title: book.title, recovery: { id: book.id, title: book.title, reason, snapshots: await snaps.listUsable(book.dir) } };
-    const data = await readJson(path.join(book.dir, 'book.json'));
-    if (data) checkVersion(data, book.folder);
     if (open && open.id !== book.id) await closeHistory();
     open = { id: book.id, dir: book.dir };
     snaps.sweep(book.dir).catch(() => {});
@@ -777,6 +786,32 @@ function create({ app, dialog, shell, writeAtomic }) {
   }
 
   // ---- renderer-facing novel:load / writes (same channels as before) -----------------------
+  const migrations = new Map();
+  async function loadIndex(dir) {
+    const file = await checked(dir, 'book.json');
+    const original = await inspectJson(file);
+    if (original.status === 'missing' && !(await hasContent(dir))) {
+      const { first, index } = newBookData('Untitled Novel');
+      await writeAtomic(path.join(dir, 'Files', first.id + '.html'), '');
+      await writeAtomic(file, encodeBook(index));
+      return index;
+    }
+    if (original.status !== 'ok') throw new Error(problemText);
+    if (validateBook(original.data) === SCHEMA) return original.data;
+    const { index, bodies } = await upgradeBook(original.data, async (id) => {
+      const source = await checked(dir, 'Files', id + '.html');
+      try { return bodyFor(id, await fs.readFile(source, { encoding: 'utf8', flag: readFlags })); }
+      catch (err) { if (err.code === 'ENOENT') return ''; throw err; }
+    });
+    // Only the final atomic replacement makes the new scenes visible. Neither the
+    // old index nor the original chapter bodies are removed during the upgrade.
+    await writeAtomic(file + '.pre-schema-' + SCHEMA + '-' + randomUUID(), original.text);
+    for (const { id, html } of bodies) await writeAtomic(await checked(dir, 'Files', id + '.html'), html);
+    if ((await inspectJson(file)).text !== original.text) throw new Error('The book changed during upgrade. Reopen it to try again.');
+    await writeAtomic(file, encodeBook(index));
+    return index;
+  }
+
   async function loadNovel() {
     if (!open) {
       // Old renderer code just calls novel:load: open the last book, else the first, else make one.
@@ -795,12 +830,9 @@ function create({ app, dialog, shell, writeAtomic }) {
     await checked(dir, 'Files');
     await checked(dir, 'book.json');
     await fs.mkdir(path.join(dir, 'Files'), { recursive: true });
-    const data = await readJson(path.join(dir, 'book.json'));
-    if (data) { checkVersion(data, 'This book'); await logged((h) => h.start(data, data.title)); return data; }
-    if (await bookProblem(dir)) throw new Error(problemText);
-    const { first, index } = newBookData('Untitled Novel');
-    await writeAtomic(path.join(dir, 'Files', first.id + '.html'), '');
-    await writeAtomic(path.join(dir, 'book.json'), JSON.stringify(index, null, 2));
+    if (!migrations.has(dir)) migrations.set(dir, loadIndex(dir).finally(() => migrations.delete(dir)));
+    const index = await migrations.get(dir);
+    if (open?.dir !== dir) throw new Error('The open book changed.');
     await logged((h) => h.start(index, index.title));
     return index;
   }
@@ -809,6 +841,7 @@ function create({ app, dialog, shell, writeAtomic }) {
   // no text file that still exists is overwritten: a snapshot only fills in what is missing.
   async function recoverBook(id, choice) {
     const { book } = await findBook(id);
+    if (book.newerFormat) throw Object.assign(new Error('This book needs a newer version of enWriter.'), { code: 'NEWER_FORMAT' });
     await checkTree(book.dir);
     if (!(await bookProblem(book.dir))) return true;
     const target = path.join(book.dir, 'book.json');
@@ -818,7 +851,7 @@ function create({ app, dialog, shell, writeAtomic }) {
       from = path.join(book.dir, 'Snapshots', choice.snapshot);
       index = await readJson(await checked(from, 'book.json'));
       if (!index) throw new Error('That snapshot is damaged or missing. Nothing was changed.');
-      checkVersion(index, 'That snapshot');
+      validateBook(index);
     } else if (choice && choice.blank === true) {
       index = newBookData(book.title).index;
     } else throw new Error('Unknown choice');
@@ -829,18 +862,19 @@ function create({ app, dialog, shell, writeAtomic }) {
         catch (err) { if (err.code !== 'EEXIST') throw err; }
       }
     } else await writeAtomic(path.join(book.dir, 'Files', index.chapters[0].id + '.html'), '');
-    try { await setAside(target, { move: true }); } catch (err) { if (err.code !== 'ENOENT') throw err; }
-    await writeAtomic(target, JSON.stringify(index, null, 2));
+    try { await setAside(target); } catch (err) { if (err.code !== 'ENOENT') throw err; }
+    await writeAtomic(target, encodeBook(index));
     try { const h = historyModule.open(book.dir); await h.sync(index, 'restore'); await h.close(); } catch (err) { console.warn('History:', err.message); }
     return true;
   }
 
   async function writeIndex(index) {
-    if (!index || typeof index !== 'object') throw new Error('Invalid book data');
+    if (validateBook(index) !== SCHEMA) throw new Error('An index must be upgraded before saving.');
     if (writesPaused()) return false;
     const file = await bookJson();
+    if (validateBook(await readJson(file)) !== SCHEMA) throw new Error(problemText);
     await logged((h) => h.index(index));
-    return writeAtomic(file, JSON.stringify(index, null, 2));
+    return writeAtomic(file, encodeBook(index));
   }
 
   // ---- one-time migration of userData/novel ------------------------------------------------
@@ -855,6 +889,7 @@ function create({ app, dialog, shell, writeAtomic }) {
       try {
         const index = await readJson(path.join(old, 'index.json'));
         if (index) {
+          validateBook(index);
           const title = (index.title && String(index.title).trim()) || 'Untitled Novel';
           const folder = await uniqueFolder(root, title);
           const dir = path.join(root, folder);
@@ -863,7 +898,7 @@ function create({ app, dialog, shell, writeAtomic }) {
           // Copy, never move: the original stays as a backup.
           try { await copyTree(path.join(old, 'chapters'), path.join(dir, 'Files')); }
           catch (err) { if (err.code !== 'ENOENT') throw err; await fs.mkdir(path.join(dir, 'Files')); }
-          await writeAtomic(path.join(dir, 'book.json'), JSON.stringify(index, null, 2));
+          await writeAtomic(path.join(dir, 'book.json'), encodeBook(index));
           await writeInfo(dir, randomUUID());
           migrationNotice = `Your book “${title}” now lives in your library at ${root}. The original was left untouched.`;
         }
@@ -1086,7 +1121,8 @@ function create({ app, dialog, shell, writeAtomic }) {
   async function historyData() {
     const { dir } = requireOpen();
     const all = await history().read();
-    const index = (await readJson(await bookJson())) || {};
+    const index = await readJson(await bookJson());
+    validateBook(index);
     for (const ch of Array.isArray(index.chapters) ? index.chapters : []) {
       for (const sc of Array.isArray(ch.scenes) ? ch.scenes : []) {
         if (!sc || !ID_RE.test(sc.id)) continue;

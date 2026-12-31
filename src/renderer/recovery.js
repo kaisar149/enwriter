@@ -13,7 +13,7 @@
   emw.recover = (info) => {
     const dlg = el('dialog', 'recovery');
     dlg.setAttribute('aria-label', 'Recover this book');
-    const why = { damaged: 'is damaged', unreadable: 'cannot be read', missing: 'is missing' }[info.reason] || 'is damaged';
+    const why = { invalid: 'has an invalid book structure', damaged: 'is damaged', unreadable: 'cannot be read', missing: 'is missing' }[info.reason] || 'is damaged';
     dlg.append(el('h2', '', `“${info.title}” could not be opened`),
       el('p', '', `Its book.json file ${why}. Nothing has been changed. ` + (info.snapshots.length
         ? 'Restore the chapter list from a snapshot; text files that still exist are kept as they are.'

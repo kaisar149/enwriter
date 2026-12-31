@@ -105,6 +105,10 @@ Actions with no default shortcut, such as the View menu items for family trees, 
 
 Writes to these files are atomic (a temporary file is written and synced, then renamed). A damaged or unreadable book, library or settings file is never overwritten with a blank one; the app offers recovery. If a save fails, the text is kept, the save is retried, and closing asks first.
 
+The package format in `Meta/info.json` is version 1. The manuscript schema in `book.json` is version 2. Older books with schema 1 or no schema are upgraded when loaded. Chapter text becomes the first scene in each affected chapter. The original chapter files remain in `Files/`, and the old index is retained as `book.json.pre-schema-2-<id>`. The new index is committed only after the scene files have been saved.
+
+Invalid book structures open the recovery dialog. Recovery offers compatible snapshots and keeps a copy of the damaged index. If the book requires a newer version of enWriter, update the app before opening it.
+
 Keep each `.mwt` package self-contained. Symbolic links and directory junctions can prevent a book from opening, copying or restoring. If a book is flagged, preserve the original and recover from a trusted copy containing ordinary files and folders.
 
 **Backing up:** close the app and copy the library folder. A single `.mwt` folder is one book. Copy `settings.json` as well if you want your preferences and shortcuts.
@@ -147,15 +151,7 @@ npm test
 
 GitHub Actions runs npm test on Windows, macOS and Linux with Node 22. All three jobs must succeed before any packaging job starts. The unit tests use the locked runtime dependencies, including sanitize-html. The Windows build also runs `npm run test:electron` in a hidden window with a temporary library and profile. Run it locally after `npm ci`.
 
-During 0.9 development, the invalid book structure case (EW-005) has a conditional TODO marker. Other failures block builds. When fixing EW-005, remove its knownIssue call and keep the assertion so a recurrence blocks development builds too.
-
-Release tags matching v* enable strict mode. The same assertions then block packaging and publication if any known failure remains. To reproduce this locally in PowerShell, run the following in a fresh shell.
-
-~~~powershell
-$env:ENWRITER_STRICT = '1'
-npm test
-Remove-Item Env:ENWRITER_STRICT
-~~~
+All regression tests are required on development builds and releases. No known failures are exempted.
 
 The tests use Node's built-in test runner and cover saving and recovery, the writing history and the graph's data, name matching and layout, family-tree layout and line routing, and picture names.
 

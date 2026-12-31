@@ -59,7 +59,9 @@ async function exercise() {
   const book = await window.api.createBook('Smoke');
   await window.api.openBook(book.id);
   const index = await window.api.loadNovel();
-  await window.api.writeIndex(index);
+  window.emw.store.load(index);
+  await window.api.writeIndex(window.emw.store.data);
+  if ((await window.api.loadNovel()).schema !== 2) throw Error('Expected a scene-based book');
   const html = '<p onclick="ignored" style="line-height:1.75;position:fixed"><span style="color:red"><b>Words</b></span></p><iframe></iframe>';
   window.emw.editor.load(html);
   await window.api.writeChapter('scene', window.emw.editor.html(), []);

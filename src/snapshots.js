@@ -11,6 +11,7 @@
 // strings; every path is built here from the open book's folder.
 
 const path = require('node:path');
+const { validateBook } = require('./book-schema');
 const fs = require('node:fs/promises');
 const { checked, checkTree, copyTree, unsafe } = require('./book-paths');
 const crypto = require('node:crypto');
@@ -81,7 +82,7 @@ async function fingerprint(dir) {
   return { hash: h.digest('hex'), bytes };
 }
 
-function create({ getDir, shell, writeAtomic, checkVersion }) {
+function create({ getDir, shell, writeAtomic }) {
   const snapRoot = () => path.join(getDir(), SNAP);
   const snapDir = (id) => {
     if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error('Invalid snapshot id');
@@ -172,6 +173,7 @@ function create({ getDir, shell, writeAtomic, checkVersion }) {
       await fs.copyFile(path.join(dir, 'book.json'), path.join(tmp, 'book.json'));
       const copy = await fingerprint(tmp);
       const book = await readJson(path.join(tmp, 'book.json'));
+      validateBook(book);
       const meta = { id, createdAt: Date.now(), label: cleanLabel(opts.label) || (kind === 'auto' ? 'Automatic snapshot' : 'Snapshot'), kind,
         reason: REASON_RE.test(opts.reason || '') ? opts.reason : '', counts: countsOf(book), bytes: copy.bytes, fingerprint: copy.hash };
       await writeAtomic(path.join(tmp, 'snapshot.json'), JSON.stringify(meta, null, 2));
@@ -185,6 +187,7 @@ function create({ getDir, shell, writeAtomic, checkVersion }) {
   // identical to the newest snapshot; the answer is then { created: false, snapshot: <that snapshot> }.
   function createSnapshot(opts = {}) {
     return serial(async () => {
+      validateBook(await readJson(path.join(getDir(), 'book.json')));
       if (!opts.force) {
         const now = await fingerprint(getDir());
         const newest = (await listAll())[0];
@@ -207,6 +210,9 @@ function create({ getDir, shell, writeAtomic, checkVersion }) {
     const R = path.join(dir, '.restore');
     const staging = path.join(R, 'staging');
     const old = path.join(R, 'old');
+    // After a crash the index may already have moved into the live package.
+    const staged = path.join(staging, 'book.json');
+    validateBook(await readJson(await exists(staged) ? staged : path.join(dir, 'book.json')));
     await fs.mkdir(old, { recursive: true });
     for (const name of SWAP) {
       const s = path.join(staging, name), cur = path.join(dir, name), o = path.join(old, name);
@@ -235,7 +241,8 @@ function create({ getDir, shell, writeAtomic, checkVersion }) {
       const meta = await readMeta(from);
       const book = await readJson(path.join(from, 'book.json'));
       if (!meta || !book || !(await exists(path.join(from, 'Files')))) throw new Error('That snapshot is damaged or missing. Nothing was changed.');
-      checkVersion(book, 'That snapshot');
+      validateBook(book);
+      validateBook(await readJson(path.join(dir, 'book.json')));
 
       // The way back. If the book is already identical to the newest snapshot, that snapshot is the way back.
       const now = await fingerprint(dir);
@@ -302,6 +309,7 @@ function create({ getDir, shell, writeAtomic, checkVersion }) {
     await checked(getDir(), SNAP, id, 'book.json');
     const book = await readJson(path.join(snapDir(id), 'book.json'));
     if (!book) throw new Error('That snapshot is damaged or missing.');
+    validateBook(book);
     const arr = (v) => (Array.isArray(v) ? v : []);
     const t = (v) => (typeof v === 'string' ? v.slice(0, 200) : '');
     return {
@@ -354,7 +362,10 @@ function create({ getDir, shell, writeAtomic, checkVersion }) {
     for (const e of ents) {
       if (!e.isDirectory() || !ID_RE.test(e.name)) continue;
       const m = await readMeta(path.join(root, e.name));
-      if (m && await readJson(path.join(root, e.name, 'book.json'))) out.push({ id: e.name, createdAt: m.createdAt, label: m.label, words: m.counts.words, chapters: m.counts.chapters });
+      if (!m || m.id !== e.name) continue;
+      try { validateBook(await readJson(path.join(root, e.name, 'book.json'))); }
+      catch { continue; }
+      out.push({ id: e.name, createdAt: m.createdAt, label: m.label, words: m.counts.words, chapters: m.counts.chapters });
     }
     return out.sort((a, b) => b.createdAt - a.createdAt).slice(0, 50);
   }

@@ -245,14 +245,8 @@
     });
   }
 
-  // Saves from before chapters became folders (schema < 2) may hold text in the chapter itself.
-  // normalize() drops the chapter's `words`, so remember what the migration needs first.
-  let migration = null;
   function load(raw) {
     data = raw;
-    migration = (Number(data.schema) || 1) < 2
-      ? (Array.isArray(data.chapters) ? data.chapters : []).map((c) => ({ id: c.id, words: Number(c.words) || 0 }))
-      : null;
     const real = Array.isArray(data.chapters);   // load({}) is the empty placeholder when no book is open
     normalize();
     if (real) recordGoalProgress();
@@ -788,31 +782,6 @@
     if (data.goalLog && data.goalLog.fired) data.goalLog.fired[kind] = String(key || '').slice(0, 12);
   }
 
-  // One-time upgrade: which chapters might hold their own text. Null when nothing to do.
-  const migrationCandidates = () => (migration ? migration.map((m) => ({ ...m })) : null);
-
-  // Turns each chapter's own text into a first scene (index 0, first plotline, no title, draft).
-  // `items` is [{ chapterId, html }] for chapters that really had text. This is not an undo step,
-  // and the old chapter file stays on disk as a backup. Returns [{ sceneId, html }] so the caller
-  // can write each scene's file before persisting the index.
-  function migrateChapters(items) {
-    const made = [];
-    for (const { chapterId, html } of items) {
-      const ch = findChapter(chapterId);
-      if (!ch || ch.migrated) continue;
-      const scene = blankScene(data.plotlines[0].id);
-      scene.status = 'draft';
-      const tmp = new DOMParser().parseFromString(html, 'text/html');
-      scene.words = ((tmp.body.textContent || '').match(/\S+/g) || []).length;
-      ch.scenes.unshift(scene);
-      ch.migrated = true;
-      made.push({ sceneId: scene.id, html });
-    }
-    data.schema = 2;
-    migration = null;
-    return made;
-  }
-
   // ---- darlings ----------------------------------------------------------------
   // Things the writer wants out of the way but not deleted. Long text is never copied into the
   // index: scene bodies, note bodies and thumbnails stay in their own files (keyed by the same
@@ -1101,7 +1070,6 @@
   emw.store = {
     uid, touch, sendToDarlings, restoreDarling, deleteDarling, discardDarling, readdDarling, darlingsFor, darlingCount,
     findDarling, ENTITY_KIND,
-    migrationCandidates, migrateChapters,
     get data() { return data; },
     load, on: (cb) => listeners.push(cb),
     find: { chapter: findChapter, scene: findScene, plotline: findPlotline },

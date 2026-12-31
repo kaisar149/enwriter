@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const vm = require('node:vm');
-const { setup, knownIssue } = require('./helpers');
+const { setup } = require('./helpers');
 
 async function renderer(t) {
   const calls = [];
@@ -129,6 +129,5 @@ test('EW-005: a structurally invalid book is preserved and routed to recovery', 
   await fs.writeFile(file, malformed);
   const result = await launch()['book:open'](book.id);
   assert.equal(await fs.readFile(file, 'utf8'), malformed);
-  if (result && !result.recovery) knownIssue(t, 'EW-005');
-  assert.ok(result.recovery, 'Invalid chapter structure should trigger recovery');
+  assert.equal(result.recovery.reason, 'invalid');
 });
